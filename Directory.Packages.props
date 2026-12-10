@@ -13,9 +13,9 @@
          AntiSSRF are loaded on the live-attach path) for symbol-server features this tool does not use, and no 4.x fix addresses a
          defect seen here. Revisit if a target runtime (e.g. .NET 11) needs the newer heap/DAC support. -->
     <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="3.1.512801" />
-    <PackageVersion Include="ModelContextProtocol" Version="2.4.0" />
-    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
-    <PackageVersion Include="System.Management" Version="10.0.15" />
+    <PackageVersion Include="ModelContextProtocol" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.4.1" />
+    <PackageVersion Include="System.Management" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Used only by the historical spike/ probes (not built by the solution). -->
@@ -26,9 +26,9 @@
   <!-- Stay on xunit v2 + VSTest: the product's debug_test feature drives VSTest. -->
   <ItemGroup Label="Test">
     <PackageVersion Include="coverlet.collector" Version="10.1.1" />
-    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageVersion Include="xunit" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.1" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
   </ItemGroup>
 
 </Project>
