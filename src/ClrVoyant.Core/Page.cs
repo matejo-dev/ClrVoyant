@@ -7,7 +7,7 @@ namespace ClrVoyant.Core;
 /// or null when it cannot (a debugger variables request has no total). <paramref name="NextOffset"/>
 /// is the <c>offset</c> to pass to get the following window; it is null when nothing more is known
 /// to exist, so <c>Truncated</c> is exactly <c>NextOffset is not null</c>. On the wire a null is
-/// omitted (the server does not serialise nulls), so those two keys are simply absent then.
+/// omitted (the server's tool serializer options skip nulls), so those two keys are simply absent then.
 /// </summary>
 public sealed record Page<T>(IReadOnlyList<T> Items, int? Total, bool Truncated, int? NextOffset)
 {
