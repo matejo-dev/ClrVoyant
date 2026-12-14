@@ -21,6 +21,10 @@ public sealed class DapEngine : IDebugEngine
     int _lastThreadId;
     // The session's end is decided under _endGate, so it is reported once and in order: an end
     // the debugger reported, an end only the watcher saw (#50), or a lost debugger.
+    // Exited, LateExitCode and Faulted are raised under it, so their handlers must return
+    // promptly and never wait on another thread that needs this engine. Today's do: Session
+    // takes only its own short lock, completes a waiter that continues asynchronously, writes to
+    // an unbounded channel and evicts a heap snapshot on the thread pool.
     readonly object _endGate = new();
     int _exitRaised;
     int _faultRaised;
@@ -148,7 +152,7 @@ public sealed class DapEngine : IDebugEngine
     void StartWatching()
     {
         var debuggee = DebuggeeProcess.Open(_pid);
-        if (debuggee is null) return; // not watchable: the debugger alone reports the end
+        if (debuggee is null) return; // cannot be watched: the debugger alone reports the end
         _ = WatchAsync(debuggee, _watch.Token);
     }
 

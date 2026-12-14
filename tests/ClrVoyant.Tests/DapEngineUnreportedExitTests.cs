@@ -90,6 +90,25 @@ public class DapEngineUnreportedExitTests : IDisposable
         Assert.Equal(SessionState.Exited, _engine.State);
     }
 
+    // #50's debuggees die at startup: one can be gone before the watch begins, between netcoredbg
+    // reporting the process and the launch returning. Its end must still be reported.
+    [Fact]
+    public async Task A_debuggee_already_dead_when_the_launch_returns_is_reported_ended()
+    {
+        var debuggee = StartDebuggee();
+        debuggee.Kill();
+        Assert.True(debuggee.WaitForExit(10_000)); // reaped: its pid is gone from the system
+        var first = new TaskCompletionSource<DebuggeeExit>();
+        _engine.Exited += e => first.TrySetResult(e);
+
+        await LaunchedAsync(debuggee.Id);
+        var exit = await first.Task.WaitAsync(GuardBound);
+
+        Assert.Null(exit.ExitCode);
+        Assert.False(exit.ReportedByDebugger);
+        Assert.Equal(SessionState.Exited, _engine.State);
+    }
+
     [Fact]
     public async Task A_late_exited_keeps_its_exit_code_without_a_second_end()
     {
