@@ -85,4 +85,14 @@ public class TaskInspectorUnitTests
     [InlineData("WaitingForActivation", true, false, false, "System.Action", WaitReasons.NotATask)]
     public void ClassifyContinuation_claims_only_what_was_read(string status, bool read, bool isNull, bool isTask, string? typeName, string? expected)
         => Assert.Equal(expected, TaskInspector.ClassifyContinuation(status, read, isNull, isTask, typeName));
+
+    // On completion the runtime swaps the continuation for a sentinel object: not a continuation.
+    [Theory]
+    [InlineData("RanToCompletion", null)]
+    [InlineData("Faulted", null)]
+    [InlineData("Canceled", null)]
+    [InlineData("WaitingForActivation", "System.Object")]
+    [InlineData("Running", "System.Object")]
+    public void A_completed_task_reports_no_continuation(string status, string? reported)
+        => Assert.Equal(reported, TaskInspector.ReportedContinuation(status, "System.Object"));
 }
