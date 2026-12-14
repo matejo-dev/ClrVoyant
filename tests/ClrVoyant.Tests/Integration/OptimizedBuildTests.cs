@@ -101,7 +101,7 @@ public sealed class OptimizedBuildTests
             BuildOptimized(csproj, outDir);
             await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
-            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 20000)).State);
+            StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 20000));
 
             var task = Assert.Single((await TaskTools.ListTasks(mgr, inspector, status: "WaitingForActivation", max: 1000)).Items,
                 t => t.AsyncMethod == "PriceAsync");
