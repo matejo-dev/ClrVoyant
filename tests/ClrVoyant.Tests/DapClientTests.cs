@@ -389,6 +389,22 @@ public class DapClientTests : IDisposable
     // ---- request bounds ----
 
     [Fact]
+    public async Task A_timeout_says_when_the_adapter_last_sent_something_and_what()
+    {
+        Client.Start();
+        var first = Client.RequestAsync("initialize");
+        _adapter.Respond(await _adapter.NextRequestAsync());
+        await first.WaitAsync(Bound);
+        _adapter.Event("module", new { reason = "new" });
+
+        var (response, _) = await SendAsync("threads", timeout: TimeSpan.FromMilliseconds(300));
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => response.WaitAsync(Bound));
+
+        Assert.Contains("It last sent something", ex.Message);
+        Assert.Contains("(a 'module' event)", ex.Message);
+    }
+
+    [Fact]
     public async Task A_request_that_gets_no_answer_times_out_naming_the_command_and_is_removed()
     {
         var (response, request) = await SendAsync("evaluate", timeout: TimeSpan.FromMilliseconds(200));
@@ -397,6 +413,7 @@ public class DapClientTests : IDisposable
 
         Assert.Contains("'evaluate'", ex.Message);
         Assert.Contains("0.2s", ex.Message); // the bound that applied (200 ms)
+        Assert.Contains("It has sent nothing since the connection opened.", ex.Message);
         Assert.Equal(0, Client.PendingCount);
         Assert.False(Client.IsClosed); // a slow answer is not a dead connection
 

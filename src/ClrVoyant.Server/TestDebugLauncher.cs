@@ -91,21 +91,27 @@ public sealed partial class TestDebugLauncher
         var pidTcs = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var output = new BoundedTextTail(OutputCaptureChars);
 
-        void OnData(object _, DataReceivedEventArgs e)
+        // Runs on the reader threads: it must not block (see ReaderThread).
+        void OnLine(string line)
         {
-            if (e.Data is null) return;
-            output.Append(e.Data + "\n");
-            if (ParseTestHostPid(e.Data) is { } pid) pidTcs.TrySetResult(pid);
+            output.Append(line + "\n");
+            if (ParseTestHostPid(line) is { } pid) pidTcs.TrySetResult(pid);
         }
 
-        proc.OutputDataReceived += OnData;
-        proc.ErrorDataReceived += OnData; // the banner can land on either stream
         var owned = new OwnedProcess(proc);
+        Task[] readers = [];
         try
         {
             proc.Start();
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
+            // Dedicated threads, not BeginOutputReadLine: on Windows these pipes are synchronous, and
+            // reading them from the thread pool holds a pool worker each for the driver's whole life.
+            // The banner can land on either stream.
+            readers =
+            [
+                ReaderThread.Start("dotnet test stdout reader", () => ReadLines(proc.StandardOutput, OnLine)),
+                ReaderThread.Start("dotnet test stderr reader", () => ReadLines(proc.StandardError, OnLine)),
+            ];
+            owned.Readers = readers;
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
@@ -125,7 +131,7 @@ public sealed partial class TestDebugLauncher
             if (!pidTcs.Task.IsCompleted)
             {
                 // The driver ended first, so there is no test host to attach to.
-                await FlushOutputAsync(proc);
+                await FlushOutputAsync(readers);
                 throw new InvalidOperationException(
                     $"'dotnet test' exited with code {proc.ExitCode} before the test host announced its PID, so there is nothing to attach to. " +
                     "Usually the project failed to build, or no test matched the filter." +
@@ -153,11 +159,20 @@ public sealed partial class TestDebugLauncher
         }
     }
 
+    static void ReadLines(StreamReader reader, Action<string> onLine)
+    {
+        try
+        {
+            while (reader.ReadLine() is { } line) onLine(line);
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException) { /* the driver is gone */ }
+    }
+
     // The exit is known before the last lines of redirected output have been read: wait for them,
     // but not for ever (a grandchild that outlives the driver can keep the pipes open).
-    static async Task FlushOutputAsync(Process proc)
+    static async Task FlushOutputAsync(Task[] readers)
     {
-        try { await Task.Run(proc.WaitForExit).WaitAsync(TimeSpan.FromSeconds(2)); }
+        try { await Task.WhenAll(readers).WaitAsync(TimeSpan.FromSeconds(2)); }
         catch (TimeoutException) { /* what was read so far is what there is */ }
     }
 
@@ -174,6 +189,11 @@ public sealed partial class TestDebugLauncher
         readonly Process _proc;
         public OwnedProcess(Process proc) => _proc = proc;
 
+        /// <summary>The threads reading the driver's output. Process.Dispose closes the streams
+        /// they may be blocked on, which on Linux waits for the blocking read: so it waits for them
+        /// to end (the kill below normally ends them at once).</summary>
+        public Task[] Readers { get; set; } = [];
+
         public ValueTask DisposeAsync()
         {
             try
@@ -181,7 +201,13 @@ public sealed partial class TestDebugLauncher
                 if (!_proc.HasExited) _proc.Kill(entireProcessTree: true);
             }
             catch { /* already gone */ }
-            finally { _proc.Dispose(); }
+            finally
+            {
+                _ = Task.WhenAll(Readers).ContinueWith(_ =>
+                {
+                    try { _proc.Dispose(); } catch { /* best effort */ }
+                }, TaskScheduler.Default);
+            }
             return ValueTask.CompletedTask;
         }
     }

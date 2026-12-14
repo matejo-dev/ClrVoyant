@@ -12,6 +12,15 @@ project version or the release workflow fails.
 
 ### Fixed
 
+- **On Windows, a session no longer starves the server of threads.** netcoredbg's output and
+  its error stream, and the output of the `dotnet test` run behind `debug_test`, were read in a
+  way that kept one .NET thread-pool thread busy per stream for as long as the process lived.
+  On a 4-core Windows machine one debug session was enough to use the pool up: answers that had
+  already arrived were acted on 9 to 78 s late. Breakpoints bound late, auto-attach missed
+  children, and requests could fail with "got no response from netcoredbg within 30s". These
+  streams are now read on threads of their own. A timeout error now also says when netcoredbg
+  last sent something, and what. ([#45](https://github.com/matejo-dev/ClrVoyant/issues/45))
+
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
   and on Linux a crash reads as exit code 1.** A runtime bug sometimes kills a .NET 9 or 10
   debuggee in its first second with a SIGSEGV on its finalizer thread: on arm64, the
