@@ -488,9 +488,10 @@ public sealed class DapClient : IDisposable
     }
 }
 
-/// <summary>A failed DAP request response.</summary>
+/// <summary>A failed DAP request response. <see cref="AdapterMessage"/> is the adapter's own text.</summary>
 public sealed class DapException(string command, string? message)
     : Exception($"DAP '{command}' failed: {message}")
 {
     public string Command { get; } = command;
+    public string? AdapterMessage { get; } = message;
 }

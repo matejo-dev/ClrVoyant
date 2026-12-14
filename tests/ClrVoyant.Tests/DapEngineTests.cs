@@ -15,18 +15,26 @@ public class DapEngineTests : IDisposable
 
     readonly FakeAdapter _adapter = new();
     readonly DapEngine _engine;
+    // The engine refuses a program that does not exist before it talks to the adapter, so the
+    // program launched here is a real (empty) file; the scripted adapter never runs it.
+    readonly string _program = Path.Combine(Path.GetTempPath(), $"clrvoyant-dapengine-{Guid.NewGuid():N}.dll");
 
-    public DapEngineTests() => _engine = new DapEngine(_adapter.Client);
+    public DapEngineTests()
+    {
+        File.WriteAllBytes(_program, []);
+        _engine = new DapEngine(_adapter.Client);
+    }
 
     public void Dispose()
     {
         _engine.DisposeAsync().AsTask().GetAwaiter().GetResult();
         _adapter.Dispose();
+        File.Delete(_program);
     }
 
     // The standard launch/attach conversation: initialize -> launch -> 'initialized' ->
     // configurationDone -> (launch response + process event).
-    void ScriptHandshake(int pid = 4321)
+    void ScriptHandshake(int pid = 4321, string? configurationDoneRefusal = null)
     {
         JsonElement? startRequest = null;
         _adapter.Script((req, a) =>
@@ -36,6 +44,9 @@ public class DapEngineTests : IDisposable
                 case "initialize": a.Respond(req); break;
                 case "launch":
                 case "attach": startRequest = req; a.Event("initialized"); break;
+                case "configurationDone" when configurationDoneRefusal is not null:
+                    a.Reject(req, configurationDoneRefusal);
+                    break;
                 case "configurationDone":
                     a.Respond(req);
                     a.Respond(startRequest!.Value);
@@ -49,7 +60,7 @@ public class DapEngineTests : IDisposable
     async Task LaunchedAsync(LaunchRequest? request = null)
     {
         ScriptHandshake();
-        await _engine.LaunchAsync(request ?? new LaunchRequest("app.dll")).WaitAsync(Bound);
+        await _engine.LaunchAsync(request ?? new LaunchRequest(_program)).WaitAsync(Bound);
     }
 
     // ---- launch / attach ----
@@ -57,11 +68,11 @@ public class DapEngineTests : IDisposable
     [Fact]
     public async Task Launch_sends_program_args_cwd_and_the_environment()
     {
-        await LaunchedAsync(new LaunchRequest("app.dll", ["--flag"], Cwd: "work", StopAtEntry: true,
+        await LaunchedAsync(new LaunchRequest(_program, ["--flag"], Cwd: "work", StopAtEntry: true,
             Env: new Dictionary<string, string> { ["ASPNETCORE_ENVIRONMENT"] = "Staging", ["EMPTY"] = "" }));
 
         var args = _adapter.Find("launch")!.Value.GetProperty("arguments");
-        Assert.Equal(Path.GetFullPath("app.dll"), args.GetProperty("program").GetString());
+        Assert.Equal(_program, args.GetProperty("program").GetString());
         Assert.Equal("--flag", args.GetProperty("args")[0].GetString());
         Assert.Equal("work", args.GetProperty("cwd").GetString());
         Assert.True(args.GetProperty("stopAtEntry").GetBoolean());
@@ -75,7 +86,7 @@ public class DapEngineTests : IDisposable
     [Fact]
     public async Task Launch_without_an_environment_sends_no_env_property()
     {
-        await LaunchedAsync(new LaunchRequest("app.dll"));
+        await LaunchedAsync(new LaunchRequest(_program));
 
         Assert.False(_adapter.Find("launch")!.Value.GetProperty("arguments").TryGetProperty("env", out _));
     }
@@ -92,7 +103,7 @@ public class DapEngineTests : IDisposable
             }
         });
 
-        var ex = await Assert.ThrowsAsync<DapException>(() => _engine.LaunchAsync(new LaunchRequest("app.dll")).WaitAsync(Bound));
+        var ex = await Assert.ThrowsAsync<DapException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
         Assert.Contains("cannot start 'app.dll'", ex.Message);
     }
 
@@ -106,7 +117,7 @@ public class DapEngineTests : IDisposable
         });
 
         // Bounded by the harness well below the 15 s ready timeout: it must not wait that out.
-        var ex = await Assert.ThrowsAsync<IOException>(() => _engine.LaunchAsync(new LaunchRequest("app.dll")).WaitAsync(Bound));
+        var ex = await Assert.ThrowsAsync<IOException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
         Assert.Contains("closed", ex.Message);
         Assert.Equal(SessionState.Faulted, _engine.State);
     }
@@ -121,7 +132,7 @@ public class DapEngineTests : IDisposable
             // never answers launch, never sends 'initialized'
         });
 
-        var launch = _engine.LaunchAsync(new LaunchRequest("app.dll"), cts.Token);
+        var launch = _engine.LaunchAsync(new LaunchRequest(_program), cts.Token);
         await cts.CancelAsync();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launch.WaitAsync(Bound));
@@ -422,6 +433,43 @@ public class DapEngineTests : IDisposable
         var sent = _adapter.Find("variables")!.Value.GetProperty("arguments");
         Assert.False(sent.TryGetProperty("start", out _));
         Assert.False(sent.TryGetProperty("count", out _));
+    }
+
+    // ---- launch errors say what happened (debug_launch) ----
+
+    [Fact]
+    public async Task A_program_that_does_not_exist_is_refused_before_the_adapter_is_started()
+    {
+        string missing = Path.Combine(Path.GetTempPath(), $"clrvoyant-missing-{Guid.NewGuid():N}", "app.dll");
+
+        var ex = await Assert.ThrowsAsync<FileNotFoundException>(() => _engine.LaunchAsync(new LaunchRequest(missing)).WaitAsync(Bound));
+
+        Assert.StartsWith($"The program '{missing}' does not exist; nothing was launched.", ex.Message);
+        Assert.Empty(_adapter.Received);
+    }
+
+    [Fact]
+    public async Task A_launch_netcoredbg_abandoned_after_its_startup_wait_says_both_causes_and_what_to_do()
+    {
+        ScriptHandshake(configurationDoneRefusal: "Failed command 'configurationDone' : 0x80004005");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
+
+        Assert.StartsWith(DapEngine.StartupTimeoutMessage, ex.Message);
+        Assert.Contains($"Either '{_program}' is not a .NET program", ex.Message);
+        Assert.Contains("started too slowly", ex.Message);
+        Assert.Contains("call debug_launch again", ex.Message);
+        Assert.Equal("Failed command 'configurationDone' : 0x80004005", Assert.IsType<DapException>(ex.InnerException).AdapterMessage);
+    }
+
+    [Fact]
+    public async Task Another_configurationDone_refusal_is_passed_on_as_the_adapter_said_it()
+    {
+        ScriptHandshake(configurationDoneRefusal: "Failed command 'configurationDone' : 0x80070057");
+
+        var ex = await Assert.ThrowsAsync<DapException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
+
+        Assert.EndsWith("0x80070057", ex.Message);
     }
 
     // ---- pause needs a thread; the engine finds one ----
