@@ -48,6 +48,7 @@ public class SessionEventTests
         var outcome = await pending.WaitAsync(Long);
         Assert.Equal(SessionState.Stopped, outcome.State);
         Assert.Equal("Enriched.cs", outcome.Stop!.File);
+        Assert.Null(outcome.TimedOut);
         Assert.Empty(rig.Spontaneous);
     }
 
@@ -62,6 +63,7 @@ public class SessionEventTests
         var outcome = await pending.WaitAsync(Long);
         Assert.Equal(SessionState.Exited, outcome.State);
         Assert.Equal(3, outcome.ExitCode);
+        Assert.Null(outcome.TimedOut);
         Assert.Empty(rig.Spontaneous);
     }
 
@@ -77,6 +79,7 @@ public class SessionEventTests
         Assert.Equal(SessionState.Faulted, outcome.State);
         Assert.Contains("debugger connection was lost", outcome.Message);
         Assert.Contains("netcoredbg exited with code 139", outcome.Message);
+        Assert.Null(outcome.TimedOut);
     }
 
     // ---- a resume that does not complete must not leave a waiter that swallows the next stop ----
@@ -95,7 +98,7 @@ public class SessionEventTests
     }
 
     [Fact]
-    public async Task A_timed_out_resume_disarms_so_the_later_stop_is_spontaneous()
+    public async Task A_timed_out_resume_says_so_and_disarms_so_the_later_stop_is_spontaneous()
     {
         var rig = new Rig();
 
@@ -103,6 +106,8 @@ public class SessionEventTests
         rig.Fake.RaiseStopped(Loc1);
 
         Assert.Equal(SessionState.Running, outcome.State);
+        Assert.True(outcome.TimedOut);
+        Assert.Null(outcome.Stop);
         Assert.Single(rig.Spontaneous);
     }
 

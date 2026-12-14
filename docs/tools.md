@@ -159,12 +159,12 @@ breakpoints, and stay stable across `restart_debugging`.
 | `pause` `I` | `threadId?`, `sessionId?` | `"pausing"`. Best-effort: netcoredbg cannot always break into a freely running process. |
 | `wait_for_any_stop` | `timeoutMs` (30000) | See below. |
 
-`StopOutcome` is `{ state, stop?, exitCode?, message? }`:
+`StopOutcome` is `{ state, stop?, exitCode?, message?, timedOut? }`:
 
 | `state` | Meaning |
 |---|---|
 | `Stopped` | `stop` holds file, line, reason, thread id and `stopId`. |
-| `Running` | The timeout passed; the target keeps running. A timeout is a result, not an error. |
+| `Running` | With `timedOut: true`, the timeout passed: no stop and no exit in that time, and the target keeps running. A timeout is a result, not an error. `timedOut` is absent from every other outcome. |
 | `Exited` | The process ended; `exitCode` when the debugger reported one. |
 | `Faulted` | The debugger connection was lost (adapter died). `message` says so; the target's state is unknown. End the session with `debug_stop` and start a new one. |
 
