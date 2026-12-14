@@ -13,7 +13,7 @@ namespace ClrVoyant.Server.Tools;
 public static class ExecutionTools
 {
     [McpServerTool(Name = "continue", Title = "Resume and wait for the next stop", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Resume execution and BLOCK until the next stop (breakpoint/exception), the process exits, or the timeout. Returns the resulting state and location.")]
+    [Description("Resume execution and BLOCK until the next stop (breakpoint/exception), the process exits, or the timeout. Returns the resulting state and location; when the timeout passed first, timedOut is true and the target keeps running.")]
     public static Task<StopOutcome> Continue(
         SessionManager sessions,
         [Description("Thread to resume; omit for the last stopped thread.")] int? threadId = null,
@@ -23,17 +23,17 @@ public static class ExecutionTools
         => sessions.Resolve(sessionId).ContinueAsync(threadId, TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
 
     [McpServerTool(Name = "step_over", Title = "Step over", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Step over the current line (run called methods without stepping in) and block until stopped. Returns the new location.")]
+    [Description("Step over the current line (run called methods without stepping in) and block until stopped. Returns the new location; timedOut is true when the timeout passed first.")]
     public static Task<StopOutcome> StepOver(SessionManager sessions, [Description("Thread to step; omit for the thread of the last stop (required if the session has not stopped yet).")] int? threadId = null, [Description("Max time to wait for the next stop, milliseconds.")] int timeoutMs = 30000, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).StepAsync(StepKind.Over, threadId, TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
 
     [McpServerTool(Name = "step_into", Title = "Step into", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Step into the call on the current line and block until stopped. Returns the new location.")]
+    [Description("Step into the call on the current line and block until stopped. Returns the new location; timedOut is true when the timeout passed first.")]
     public static Task<StopOutcome> StepInto(SessionManager sessions, [Description("Thread to step; omit for the thread of the last stop (required if the session has not stopped yet).")] int? threadId = null, [Description("Max time to wait for the next stop, milliseconds.")] int timeoutMs = 30000, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).StepAsync(StepKind.Into, threadId, TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
 
     [McpServerTool(Name = "step_out", Title = "Step out", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Step out of the current method and block until stopped. Returns the new location.")]
+    [Description("Step out of the current method and block until stopped. Returns the new location; timedOut is true when the timeout passed first.")]
     public static Task<StopOutcome> StepOut(SessionManager sessions, [Description("Thread to step; omit for the thread of the last stop (required if the session has not stopped yet).")] int? threadId = null, [Description("Max time to wait for the next stop, milliseconds.")] int timeoutMs = 30000, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).StepAsync(StepKind.Out, threadId, TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
 

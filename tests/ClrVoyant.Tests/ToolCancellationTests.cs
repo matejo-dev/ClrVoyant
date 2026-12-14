@@ -46,6 +46,10 @@ public class ToolCancellationTests
             // And the session accepts a new resume (it would be refused while a continue was in progress).
             var again = await run.Client.CallToolAsync("continue", new Dictionary<string, object?> { ["timeoutMs"] = 100 }, cancellationToken: run.Ct);
             Assert.True(again.IsError != true);
+            // Nothing stops it within 100 ms, and the result says that it was the timeout that ended the wait.
+            var timedOut = JsonDocument.Parse(Assert.IsType<TextContentBlock>(Assert.Single(again.Content)).Text).RootElement;
+            Assert.Equal("Running", timedOut.GetProperty("state").GetString());
+            Assert.True(timedOut.GetProperty("timedOut").GetBoolean());
         });
 
         // The cancellation passed through the error mapping as a cancellation: it was not turned into a

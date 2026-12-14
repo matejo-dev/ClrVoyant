@@ -38,8 +38,11 @@ public sealed record FunctionBreakpoint(
 /// <summary>Result of a resume operation (continue / step): the resulting state
 /// and, when stopped, where. When the process exited, <paramref name="ExitCode"/> is
 /// its exit code (null if the debugger did not report one). <paramref name="Message"/>
-/// explains a Faulted outcome (the debugger connection was lost).</summary>
-public sealed record StopOutcome(SessionState State, StopLocation? Stop, int? ExitCode = null, string? Message = null);
+/// explains a Faulted outcome (the debugger connection was lost). <paramref name="TimedOut"/>
+/// is true when the wait ended because the timeout passed, and absent otherwise, so a caller
+/// can tell "nothing happened in that time" from any other answer without remembering the
+/// timeout it asked for.</summary>
+public sealed record StopOutcome(SessionState State, StopLocation? Stop, int? ExitCode = null, string? Message = null, bool? TimedOut = null);
 
 /// <summary>A chunk of debuggee output as reported by the debugger. <paramref name="Category"/>
 /// is the DAP output category (typically stdout or stderr; console for the debugger's

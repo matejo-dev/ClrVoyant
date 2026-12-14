@@ -223,7 +223,8 @@ public sealed class Session : IAsyncDisposable
     }
 
     /// <summary>Send a resume command and wait for the next stop, the process exiting, the
-    /// debugger connection being lost, or the timeout. On timeout the target is left running.
+    /// debugger connection being lost, or the timeout. On timeout the target is left running
+    /// and the outcome says <see cref="StopOutcome.TimedOut"/>.
     /// If the command is rejected, or <paramref name="ct"/> is cancelled, the waiter is disarmed
     /// so the next real stop is reported as spontaneous instead of being swallowed; cancellation
     /// surfaces as <see cref="OperationCanceledException"/>, never as a timeout. Only one resume
@@ -262,7 +263,7 @@ public sealed class Session : IAsyncDisposable
             if (!tcs.Task.IsCompletedSuccessfully)
             {
                 ct.ThrowIfCancellationRequested();
-                return new StopOutcome(State, null); // timed out: still running
+                return new StopOutcome(State, null, TimedOut: true); // the target keeps running
             }
         }
 

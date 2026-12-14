@@ -10,6 +10,14 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Added
+
+- **`continue` and `step_*` say when the timeout ended the wait.** Their result carries
+  `timedOut: true` in that case, as `wait_for_any_stop` already did. It used to be a bare
+  `{"state":"Running"}`, the same answer as any other while the target runs, so a caller that
+  read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
+  timeout (GitHub issue #22).
+
 ### Changed
 
 - **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
