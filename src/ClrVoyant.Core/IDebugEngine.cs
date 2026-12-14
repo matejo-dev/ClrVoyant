@@ -18,8 +18,12 @@ public interface IDebugEngine : IAsyncDisposable
     event Action<StopLocation>? Stopped;
     /// <summary>Raised exactly once when the debuggee ends (it exited, or
     /// <see cref="TerminateAsync"/> ended it), with its exit code when the debugger
-    /// reported one.</summary>
-    event Action<int?>? Exited;
+    /// reported one. <see cref="DebuggeeExit.ReportedByDebugger"/> is false when the engine saw
+    /// the process gone on its own because the debugger never reported its end.</summary>
+    event Action<DebuggeeExit>? Exited;
+    /// <summary>Raised at most once, after an <see cref="Exited"/> the debugger had not reported:
+    /// the debugger reported the exit after all, with this exit code. Not a second end.</summary>
+    event Action<int>? LateExitCode;
     /// <summary>Raised at most once when the debugger itself is lost (the adapter died or
     /// its connection closed) before the debuggee's end was reported; the argument says
     /// why. <see cref="State"/> is Faulted from then on. Not raised for an end this

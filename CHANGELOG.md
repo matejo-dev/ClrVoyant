@@ -12,6 +12,17 @@ project version or the release workflow fails.
 
 ### Fixed
 
+- **A debuggee that ends without netcoredbg reporting it no longer leaves the session Running
+  forever.** With .NET 10 on Linux, the runtime's debugger component inside netcoredbg can wait
+  forever on a debuggee that died while one of its events was being dispatched; netcoredbg then
+  never reports the exit, and the session said Running, so `continue` and `wait_for_any_stop`
+  waited out their whole timeout (seen 5 times in 9600 launches on linux-arm64). The server now
+  also watches the debuggee's process: when it is gone (a zombie counts) and netcoredbg has not
+  reported it within 2 s, the session becomes Exited with no exit code, and a new `message` field
+  on `debug_status`, `get_output` and the stop results says that netcoredbg did not report the
+  exit and what to do. If netcoredbg reports it later, its exit code is kept.
+  ([#50](https://github.com/matejo-dev/ClrVoyant/issues/50))
+
 - **On Windows, a session no longer starves the server of threads.** netcoredbg's output and
   its error stream, and the output of the `dotnet test` run behind `debug_test`, were read in a
   way that kept one .NET thread-pool thread busy per stream for as long as the process lived.

@@ -38,7 +38,9 @@ public sealed record LaunchRequest(
 /// <paramref name="ReadAt"/> are filled by debug_status only: the processor time the debuggee
 /// has used so far (user plus kernel, this process only, not its children), absent when it
 /// cannot be read or the process has ended, and the server's UTC time of that read. Two reads
-/// tell a process that is working (the CPU time grows) from one that waits.</summary>
+/// tell a process that is working (the CPU time grows) from one that waits.
+/// <paramref name="Message"/> is set only when something about the state needs explaining (an
+/// exit the debugger did not report).</summary>
 public sealed record SessionInfo(
     string SessionId,
     int Pid,
@@ -46,12 +48,14 @@ public sealed record SessionInfo(
     StopLocation? Stop,
     int? ExitCode = null,
     long? CpuTimeMs = null,
-    DateTimeOffset? ReadAt = null);
+    DateTimeOffset? ReadAt = null,
+    string? Message = null);
 
 /// <summary>An event reported by a specific session through wait_for_any_stop: a stop
 /// (<paramref name="State"/> Stopped, with <paramref name="Stop"/>), the process
-/// exiting (Exited, with <paramref name="ExitCode"/> when known) or the debugger
-/// connection being lost (Faulted, explained by <paramref name="Message"/>).</summary>
+/// exiting (Exited, with <paramref name="ExitCode"/> when known, and a <paramref name="Message"/>
+/// when the debugger did not report it) or the debugger connection being lost (Faulted,
+/// explained by <paramref name="Message"/>).</summary>
 public sealed record SessionStop(
     string SessionId,
     StopLocation? Stop,

@@ -38,11 +38,17 @@ public sealed record FunctionBreakpoint(
 /// <summary>Result of a resume operation (continue / step): the resulting state
 /// and, when stopped, where. When the process exited, <paramref name="ExitCode"/> is
 /// its exit code (null if the debugger did not report one). <paramref name="Message"/>
-/// explains a Faulted outcome (the debugger connection was lost). <paramref name="TimedOut"/>
+/// explains a Faulted outcome (the debugger connection was lost), or an Exited one the debugger
+/// did not report. <paramref name="TimedOut"/>
 /// is true when the wait ended because the timeout passed, and absent otherwise, so a caller
 /// can tell "nothing happened in that time" from any other answer without remembering the
 /// timeout it asked for.</summary>
 public sealed record StopOutcome(SessionState State, StopLocation? Stop, int? ExitCode = null, string? Message = null, bool? TimedOut = null);
+
+/// <summary>How a debuggee ended, as an engine reports it once. <paramref name="ExitCode"/> is known
+/// only when the debugger reported it. <paramref name="ReportedByDebugger"/> is false when the
+/// debugger never reported the end and the engine saw the process gone on its own.</summary>
+public sealed record DebuggeeExit(int? ExitCode, bool ReportedByDebugger = true);
 
 /// <summary>A chunk of debuggee output as reported by the debugger. <paramref name="Category"/>
 /// is the DAP output category (typically stdout or stderr; console for the debugger's
@@ -54,10 +60,11 @@ public sealed record DebugOutput(string Category, string Text);
 /// dropped by the capture cap or cut by the requested limit. <paramref name="ReadAt"/> is the
 /// server's UTC time of this read; <paramref name="LastOutputAt"/> is when the server last
 /// received stdout/stderr from the debuggee (absent if none since the launch or restart), so
-/// the two together say how long the process has been silent.</summary>
+/// the two together say how long the process has been silent. <paramref name="Message"/> is set
+/// only when something about the state needs explaining (an exit the debugger did not report).</summary>
 public sealed record SessionOutput(
     string Text, bool Truncated, SessionState State, int? ExitCode,
-    DateTimeOffset ReadAt, DateTimeOffset? LastOutputAt);
+    DateTimeOffset ReadAt, DateTimeOffset? LastOutputAt, string? Message = null);
 
 /// <summary>A running OS process, for discovery before debug_attach (e.g. finding
 /// the app process inside a shared-PID-namespace POD).</summary>

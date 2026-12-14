@@ -24,7 +24,8 @@ public sealed class FakeDebugEngine : IDebugEngine
     public SessionState State { get; set; } = SessionState.Starting;
 
     public event Action<StopLocation>? Stopped;
-    public event Action<int?>? Exited;
+    public event Action<DebuggeeExit>? Exited;
+    public event Action<int>? LateExitCode;
     public event Action<string>? Faulted;
     public event Action<DebugOutput>? Output;
 
@@ -82,11 +83,13 @@ public sealed class FakeDebugEngine : IDebugEngine
     public void RaiseStopped(StopLocation loc) { State = SessionState.Stopped; Stopped?.Invoke(loc); }
     public void RaiseOutput(string category, string text) => Output?.Invoke(new DebugOutput(category, text));
     /// <summary>The debuggee ends. Raised once per engine, like the real one.</summary>
-    public void RaiseExited(int? code)
+    public void RaiseExited(int? code, bool reportedByDebugger = true)
     {
         State = SessionState.Exited;
-        if (Interlocked.Exchange(ref _exitRaised, 1) == 0) Exited?.Invoke(code);
+        if (Interlocked.Exchange(ref _exitRaised, 1) == 0) Exited?.Invoke(new DebuggeeExit(code, reportedByDebugger));
     }
+    /// <summary>The debugger reports, late, the exit code of an end it had not reported.</summary>
+    public void RaiseLateExitCode(int code) => LateExitCode?.Invoke(code);
     /// <summary>The debugger connection is lost.</summary>
     public void RaiseFaulted(string reason) { State = SessionState.Faulted; Faulted?.Invoke(reason); }
 

@@ -155,7 +155,7 @@ public class DapEngineTests : IDisposable
     {
         await LaunchedAsync();
         var exits = new List<int?>();
-        _engine.Exited += code => exits.Add(code);
+        _engine.Exited += e => exits.Add(e.ExitCode);
 
         _adapter.Event("exited", new { exitCode = 3 });
         _adapter.Event("terminated");
@@ -170,7 +170,7 @@ public class DapEngineTests : IDisposable
     {
         await LaunchedAsync();
         var exits = new List<int?>();
-        _engine.Exited += code => exits.Add(code);
+        _engine.Exited += e => exits.Add(e.ExitCode);
 
         _adapter.Event("terminated");
         _adapter.Event("terminated");
@@ -185,7 +185,7 @@ public class DapEngineTests : IDisposable
     {
         await LaunchedAsync();
         var exits = new List<int?>();
-        _engine.Exited += code => exits.Add(code);
+        _engine.Exited += e => exits.Add(e.ExitCode);
 
         _adapter.Event("exited", new { exitCode = 0 });
         await SyncAsync();
@@ -270,7 +270,7 @@ public class DapEngineTests : IDisposable
     {
         await LaunchedAsync();
         var exits = new List<int?>();
-        _engine.Exited += exits.Add;
+        _engine.Exited += e => exits.Add(e.ExitCode);
 
         await _engine.TerminateAsync(true).WaitAsync(Bound);
 
@@ -282,7 +282,7 @@ public class DapEngineTests : IDisposable
     {
         await LaunchedAsync();
         var exits = new List<int?>();
-        _engine.Exited += exits.Add;
+        _engine.Exited += e => exits.Add(e.ExitCode);
 
         await _engine.TerminateAsync(true).WaitAsync(Bound);
         _adapter.Event("terminated"); // the adapter's own report of the same end
@@ -298,7 +298,7 @@ public class DapEngineTests : IDisposable
         var faults = new List<string>();
         _engine.Faulted += faults.Add;
         var exits = new List<int?>();
-        _engine.Exited += exits.Add;
+        _engine.Exited += e => exits.Add(e.ExitCode);
         var closed = ClosedSignal();
 
         _adapter.Eof();

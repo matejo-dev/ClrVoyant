@@ -67,7 +67,7 @@ public abstract class EngineContractTests
         await using var engine = Create();
         var exits = new List<int?>();
         var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        engine.Exited += code => { lock (exits) exits.Add(code); first.TrySetResult(); };
+        engine.Exited += e => { lock (exits) exits.Add(e.ExitCode); first.TrySetResult(); };
 
         await engine.LaunchAsync(EndingRequest(5)).WaitAsync(Bound);
         MakeEnd(engine, 5);
@@ -84,7 +84,7 @@ public abstract class EngineContractTests
     {
         await using var engine = Create();
         var exits = new List<int?>();
-        engine.Exited += code => { lock (exits) exits.Add(code); };
+        engine.Exited += e => { lock (exits) exits.Add(e.ExitCode); };
         await engine.LaunchAsync(RunningRequest).WaitAsync(Bound);
 
         await engine.TerminateAsync(true).WaitAsync(Bound);

@@ -45,6 +45,8 @@ public sealed class Session : IAsyncDisposable
     // UTC ticks of the last stdout/stderr received, 0 when none since the launch or restart.
     long _lastOutputTicks;
     int? _exitCode;
+    // The debugger never reported the end: the engine saw the process gone on its own.
+    bool _exitUnreported;
     string? _faultMessage;
 
     public string Id { get; }
@@ -111,6 +113,7 @@ public sealed class Session : IAsyncDisposable
     {
         engine.Stopped += OnStopped;
         engine.Exited += OnExited;
+        engine.LateExitCode += OnLateExitCode;
         engine.Faulted += OnFaulted;
         engine.Output += OnOutput;
     }
@@ -119,6 +122,7 @@ public sealed class Session : IAsyncDisposable
     {
         engine.Stopped -= OnStopped;
         engine.Exited -= OnExited;
+        engine.LateExitCode -= OnLateExitCode;
         engine.Faulted -= OnFaulted;
         engine.Output -= OnOutput;
     }
@@ -127,6 +131,9 @@ public sealed class Session : IAsyncDisposable
     public int Pid => Engine.Pid;
     /// <summary>Exit code of the debuggee once it has exited and the debugger reported it.</summary>
     public int? ExitCode { get { lock (_gate) return _exitCode; } }
+    /// <summary>Why the session's state needs explaining: set while the debuggee has ended without
+    /// the debugger reporting it (so its exit code is unknown); null otherwise.</summary>
+    public string? Message { get { lock (_gate) return ExitMessageLocked(); } }
     /// <summary>Why the debugger connection was lost, once the engine reported it.</summary>
     public string? FaultMessage { get { lock (_gate) return _faultMessage; } }
     /// <summary>The session as tools report it. The stop is shown only while stopped: after a
@@ -134,7 +141,7 @@ public sealed class Session : IAsyncDisposable
     public SessionInfo ToInfo()
     {
         var state = State;
-        return new(Id, Pid, state, state == SessionState.Stopped ? LastStop : null, ExitCode);
+        return new(Id, Pid, state, state == SessionState.Stopped ? LastStop : null, ExitCode, Message: Message);
     }
 
     /// <summary>The last <paramref name="maxChars"/> characters of the debuggee's captured output.</summary>
@@ -148,7 +155,7 @@ public sealed class Session : IAsyncDisposable
         bool dropped = _output.Dropped;
         string text = _output.GetTail(maxChars);
         return new SessionOutput(text, dropped || _output.Length > text.Length, State, ExitCode,
-            DateTimeOffset.UtcNow, lastTicks == 0 ? null : new DateTimeOffset(lastTicks, TimeSpan.Zero));
+            DateTimeOffset.UtcNow, lastTicks == 0 ? null : new DateTimeOffset(lastTicks, TimeSpan.Zero), Message);
     }
 
     void OnStopped(StopLocation loc)
@@ -174,15 +181,35 @@ public sealed class Session : IAsyncDisposable
         Interlocked.Exchange(ref _lastOutputTicks, DateTimeOffset.UtcNow.UtcTicks);
     }
 
-    void OnExited(int? code)
+    void OnExited(DebuggeeExit exit)
     {
         long seq;
+        string? message;
         TaskCompletionSource<StopOutcome>? waiter;
-        lock (_gate) { _exitCode = code; seq = StopId; waiter = TakeWaiterLocked(); }
-        Deliver(waiter, new StopOutcome(SessionState.Exited, null, code),
-            new SessionStop(Id, null, SessionState.Exited, code), seq);
+        lock (_gate)
+        {
+            _exitCode = exit.ExitCode;
+            _exitUnreported = !exit.ReportedByDebugger;
+            message = ExitMessageLocked();
+            seq = StopId;
+            waiter = TakeWaiterLocked();
+        }
+        Deliver(waiter, new StopOutcome(SessionState.Exited, null, exit.ExitCode, message),
+            new SessionStop(Id, null, SessionState.Exited, exit.ExitCode, message), seq);
         RaiseDebuggeeEnded(Pid);
     }
+
+    // The debugger reported the exit after the engine had ended the session without it: keep the
+    // code, which also clears the message. The end was already delivered; nothing is raised again.
+    void OnLateExitCode(int code)
+    {
+        lock (_gate) { if (_exitUnreported && _exitCode is null) _exitCode = code; }
+    }
+
+    string? ExitMessageLocked() => _exitUnreported && _exitCode is null
+        ? $"The debuggee (pid {Pid}) ended, but netcoredbg did not report the exit, so its exit code is unknown. " +
+          "netcoredbg may no longer respond: end the session with debug_stop, or run it again with restart_debugging."
+        : null;
 
     void OnFaulted(string reason)
     {
@@ -699,7 +726,7 @@ public sealed class Session : IAsyncDisposable
         // Invalidate any per-stop handles and abandon a pending waiter from the old run.
         lock (_gate)
         {
-            StopId = NextStopId(); LastStop = null; _handles = new(); _exitCode = null; _faultMessage = null;
+            StopId = NextStopId(); LastStop = null; _handles = new(); _exitCode = null; _exitUnreported = false; _faultMessage = null;
             TakeWaiterLocked()?.TrySetResult(new StopOutcome(SessionState.Exited, null));
         }
         _output.Clear();
