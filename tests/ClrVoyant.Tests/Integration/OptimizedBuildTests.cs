@@ -52,6 +52,38 @@ public sealed class OptimizedBuildTests
         }
     }
 
+    /// <summary>In an optimized build the async state machines are structs inside their boxes.
+    /// The wait chains of the sample read at the breakpoint, as in the unoptimized build.</summary>
+    [Fact]
+    public async Task Optimized_build_wait_chains_as_read_at_the_breakpoint()
+    {
+        string outDir = Path.Combine(Path.GetTempPath(), $"clrvoyant-opt-{Guid.NewGuid():N}");
+        string csproj = Path.Combine(TestPaths.RepoRoot, "samples", "SampleApp", "SampleApp.csproj");
+        var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg));
+        using var inspector = new ClrVoyant.Inspection.TaskInspector();
+        try
+        {
+            BuildOptimized(csproj, outDir);
+            await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
+            await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
+            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 20000)).State);
+
+            var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;
+            AsyncNode Node(string marker) => Assert.Single(graph, n => n.TypeName.Contains(marker, StringComparison.Ordinal));
+
+            Assert.Empty(Node("<<Main>$>d__").Awaiting);
+            Assert.Single(Node("g__SlowWait|").Awaiting);
+            Assert.Empty(Node("g__ReadOne|").Awaiting);
+            Assert.All(graph.Where(n => n.TypeName.Contains("g__AwaitOther|", StringComparison.Ordinal)), n => Assert.Single(n.Awaiting));
+        }
+        finally
+        {
+            foreach (var s in mgr.List()) { try { await mgr.StopAsync(s.SessionId); } catch { } }
+            await mgr.DisposeAsync();
+            try { Directory.Delete(outDir, recursive: true); } catch { /* best effort */ }
+        }
+    }
+
     static void BuildOptimized(string csproj, string outDir)
     {
         // -p:Optimize=true overrides the sample's <Optimize>false>; keep a portable PDB.

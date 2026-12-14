@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 
 // A small, long-lived target for ClrVoyant integration tests. It holds a few
 // Tasks in distinct states (rooted so they survive), then loops computing values
@@ -10,6 +11,38 @@ var roots = new List<object>();
 var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
 roots.Add(gate);
 roots.Add(AwaitForever(gate.Task));
+
+// The waits below give the async tools one example of each way a wait chain can end.
+// None of them ever completes while the tests run.
+
+// A legitimate slow wait: an async method awaiting a long Task.Delay.
+roots.Add(SlowWait());
+
+// A wait on something that is not a Task: reading an empty channel awaits a ValueTask
+// whose source is the channel's own operation object.
+var channel = Channel.CreateUnbounded<int>();
+roots.Add(channel);
+roots.Add(ReadOne(channel.Reader));
+
+// Two Tasks awaiting each other: each one's continuation chain leads back to itself.
+var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+Task? first = null, second = null;
+first = AwaitOther(() => second!, go.Task);
+second = AwaitOther(() => first!, go.Task);
+roots.Add(first);
+roots.Add(second);
+go.SetResult();
+
+// One Task awaited by two async methods: it has several continuations.
+var shared = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+roots.Add(shared);
+roots.Add(AwaitForever(shared.Task));
+roots.Add(AwaitForever(shared.Task));
+
+// Async lambdas: one in the top-level program, one in a method of a named type.
+Func<Task> lambdaInMain = async () => await Task.Delay(Timeout.Infinite);
+roots.Add(lambdaInMain());
+roots.Add(Workers.ReadInLambda(channel.Reader));
 
 // Faulted: observed so it doesn't crash on exit.
 var faulted = Task.Run(() => throw new InvalidOperationException("boom"));
@@ -40,6 +73,25 @@ while (true)
 }
 
 static async Task<int> AwaitForever(Task<int> gate) => await gate + 1;
+
+static async Task SlowWait() => await Task.Delay(TimeSpan.FromHours(1));
+
+static async Task<int> ReadOne(ChannelReader<int> reader) => await reader.ReadAsync();
+
+static async Task AwaitOther(Func<Task> other, Task go)
+{
+    await go;
+    await other();
+}
+
+static class Workers
+{
+    public static Task ReadInLambda(ChannelReader<int> reader)
+    {
+        Func<Task> read = async () => await reader.ReadAsync();
+        return read();
+    }
+}
 
 // A real method on a named type (NOT a top-level local function, whose compiled name
 // is mangled): integration tests break here both by source line (the marker below)
