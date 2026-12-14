@@ -36,6 +36,13 @@ jobs:
         run: |
           sudo apt-get update -q > /dev/null
           sudo apt-get install -y -q --no-install-recommends gdb > /dev/null
+          dotnet tool install -g dotnet-symbol > /dev/null
+          # The runtime's debug symbols, next to the libraries where gdb looks for them: netcoredbg
+          # loads libmscordbi/libmscordaccore from this runtime folder (#50's waiting thread is in them).
+          rt=$(dotnet --list-runtimes | awk '/Microsoft.NETCore.App 10\./ {v=$2; d=$3} END {gsub(/[\[\]]/,"",d); print d"/"v}')
+          ~/.dotnet/tools/dotnet-symbol --symbols -o "$RUNNER_TEMP/sym" "$rt/libmscordbi.so" "$rt/libmscordaccore.so" "$rt/libcoreclr.so" "$rt/libdbgshim.so" || true
+          find "$RUNNER_TEMP/sym" -name '*.dbg' -exec sudo cp {} "$rt/" \;
+          ls -la "$rt"/*.dbg || echo "no symbols found"
       - name: Exit loop
         env:
           VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
