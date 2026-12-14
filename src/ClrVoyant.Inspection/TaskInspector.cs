@@ -442,6 +442,11 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
             : WaitReasons.NotATask;
     }
 
+    /// <summary>The continuation type a Task reports: none once it has completed. The runtime then
+    /// replaces the field with its completion sentinel, a plain object, which is not something that
+    /// runs (the async graph reports the same Tasks as <see cref="WaitReasons.Completed"/>).</summary>
+    internal static string? ReportedContinuation(string status, string? typeName) => IsCompleted(status) ? null : typeName;
+
     static bool IsCompleted(string status) => status is "RanToCompletion" or "Faulted" or "Canceled";
 
     static bool IsStateMachineBox(ClrType? t) => t?.Name?.Contains("AsyncStateMachineBox", StringComparison.Ordinal) == true;
@@ -472,7 +477,7 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
         try
         {
             var c = obj.ReadObjectField("m_continuationObject");
-            if (!c.IsNull) continuation = c.Type?.Name;
+            if (!c.IsNull) continuation = ReportedContinuation(status, c.Type?.Name);
         }
         catch { /* best-effort heap read: this field/layout may not be present */ }
 

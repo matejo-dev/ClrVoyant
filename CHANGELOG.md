@@ -31,6 +31,11 @@ project version or the release workflow fails.
 
 ### Changed
 
+- **A completed Task no longer reports `"continuation":"System.Object"`.** On completion the
+  runtime replaces a Task's continuation with a sentinel object; `list_tasks` and `get_task`
+  reported its type as if something would run. They now omit `continuation` on a completed
+  Task, as `get_async_graph` already reported it as `completed`.
+  ([#23](https://github.com/matejo-dev/ClrVoyant/issues/23))
 - **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
   object's properties, netcoredbg calls their getters in the debuggee, and a getter can
   change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to

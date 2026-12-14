@@ -65,6 +65,10 @@ public sealed class TargetRuntimeTests
             Assert.Contains(tasks, t => t.Status == "WaitingForActivation");
             Assert.Contains(tasks, t => t.AsyncMethod is "AwaitForever" or "Main");
             Assert.All(tasks, t => Assert.Equal(stop.Stop!.StopId, t.StopId)); // read at this stop, and saying so
+            // A completed Task has run its continuations: none is reported (the sample has a faulted one).
+            var completed = tasks.Where(t => t.Status is "RanToCompletion" or "Faulted" or "Canceled").ToList();
+            Assert.Contains(completed, t => t.Status == "Faulted");
+            Assert.All(completed, t => Assert.Null(t.Continuation));
 
             var waitingPage = await TaskTools.ListTasks(mgr, inspector, status: "waitingforactivation");
             var waiting = waitingPage.Items;
