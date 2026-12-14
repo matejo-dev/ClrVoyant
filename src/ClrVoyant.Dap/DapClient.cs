@@ -108,7 +108,40 @@ public sealed class DapClient : IDisposable
     public DapClient(string netcoredbgPath) : this(Spawn(netcoredbgPath)) { }
 
     DapClient(Process proc) : this(proc.StandardOutput.BaseStream, proc.StandardInput.BaseStream, proc.StandardError.BaseStream)
-        => _proc = proc;
+    {
+        _proc = proc;
+        try { AdapterStartTime = proc.StartTime; } catch (InvalidOperationException) { /* already exited */ }
+    }
+
+    /// <summary>When the netcoredbg process this client spawned started; null for a client over
+    /// streams, which has no process of its own. Used to recognize a process netcoredbg
+    /// started: one that started later.</summary>
+    public DateTime? AdapterStartTime { get; }
+
+    // Set once a caller chose to leave netcoredbg's descendants running; Dispose then honours it.
+    volatile bool _spareDescendants;
+
+    /// <summary>Kill netcoredbg and every process it started that is still its descendant. This
+    /// works only while netcoredbg is alive: once it has exited, its children are no longer
+    /// found by parent pid on Windows, and are re-parented on Linux.</summary>
+    public void KillAdapterTree() => KillAdapter(entireTree: true);
+
+    /// <summary>Kill netcoredbg alone, now and when this client is disposed: the processes it
+    /// started keep running. netcoredbg can still be alive after a disconnect that detached from
+    /// the program (measured on Linux), and killing its tree then would end that program.</summary>
+    public void KillAdapterSparingDescendants()
+    {
+        _spareDescendants = true;
+        KillAdapter(entireTree: false);
+    }
+
+    void KillAdapter(bool entireTree)
+    {
+        // The process may exit between HasExited and Kill — that race is expected,
+        // so swallow only that. Don't mask other failures (e.g. access denied).
+        try { if (_proc is not null && !_proc.HasExited) _proc.Kill(entireTree && !_spareDescendants); }
+        catch (InvalidOperationException) { /* already exited */ }
+    }
 
     static Process Spawn(string netcoredbgPath)
     {
@@ -456,10 +489,7 @@ public sealed class DapClient : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         Close(new IOException("DAP connection to netcoredbg closed: the client was disposed."));
 
-        // The process may exit between HasExited and Kill — that race is expected,
-        // so swallow only that. Don't mask other failures (e.g. access denied).
-        try { if (_proc is not null && !_proc.HasExited) _proc.Kill(true); }
-        catch (InvalidOperationException) { /* already exited */ }
+        try { KillAdapterTree(); }
         finally
         {
             try { _output.Dispose(); } catch { /* best effort */ }

@@ -80,11 +80,16 @@ if (Environment.GetEnvironmentVariable("SAMPLE_SHORT_LIVED_THREAD") is not null)
 if (Environment.GetEnvironmentVariable("SAMPLE_EXIT_CODE") is { } exitCode)
     return int.Parse(exitCode);
 
+// Test hook: when set, the loop prints nothing, so the app keeps running after its stdout's reader
+// is gone: its output went through netcoredbg, which may exit first (a launched session ended with
+// terminate=false, or a launch netcoredbg abandoned).
+bool quiet = Environment.GetEnvironmentVariable("SAMPLE_QUIET") is not null;
+
 int i = 0;
 while (true)
 {
     int result = Calc.Compute(i);
-    Console.WriteLine($"tick {i} -> {result}");
+    if (!quiet) Console.WriteLine($"tick {i} -> {result}");
     await Task.Delay(500);
     i++;
 }

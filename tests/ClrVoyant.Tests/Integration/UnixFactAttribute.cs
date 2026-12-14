@@ -7,9 +7,11 @@ namespace ClrVoyant.Tests.Integration;
 /// </summary>
 public sealed class UnixFactAttribute : FactAttribute
 {
-    public UnixFactAttribute()
+    /// <param name="windowsReason">Why it is skipped on Windows, when not because the behaviour does
+    /// not exist there (for example a known defect, with its issue).</param>
+    public UnixFactAttribute(string? windowsReason = null)
     {
         if (OperatingSystem.IsWindows())
-            Skip = "Unix-only: the behaviour under test does not exist on Windows.";
+            Skip = windowsReason ?? "Unix-only: the behaviour under test does not exist on Windows.";
     }
 }

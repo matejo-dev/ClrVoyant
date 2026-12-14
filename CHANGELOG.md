@@ -27,6 +27,17 @@ project version or the release workflow fails.
   the server's work (tool calls, timers, debugger events): stdin is now read on a thread of its
   own. ([#54](https://github.com/matejo-dev/ClrVoyant/issues/54))
 
+- **A launched program no longer outlives its session when netcoredbg is gone first.** When
+  netcoredbg gave up on a launch (its runtime did not reach the debugger within 5 s), the program
+  it had started kept running: the error said to call `debug_launch` again, and that left two
+  copies. On Linux the same happened when netcoredbg died during a session: `debug_stop` did not
+  end the program either. Both now end it. `debug_stop` with `terminate: false` now reliably leaves
+  it running on Linux: netcoredbg is often still alive when it has detached, and ending the session
+  then killed netcoredbg's whole process tree, the program included (seen 1 time in 8). On Windows
+  the program ends anyway, for a reason outside this server
+  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62)).
+  ([#60](https://github.com/matejo-dev/ClrVoyant/issues/60))
+
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
   and on Linux a crash reads as exit code 1.** A runtime bug sometimes kills a .NET 9 or 10
   debuggee in its first second with a SIGSEGV on its finalizer thread: on arm64, the
