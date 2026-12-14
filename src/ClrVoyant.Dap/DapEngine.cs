@@ -25,6 +25,12 @@ public sealed class DapEngine : IDebugEngine
     // after that is the expected outcome, not a lost connection.
     volatile bool _ending;
     volatile SessionState _state = SessionState.Starting;
+    // The program this engine launched (never one it attached to): set when netcoredbg reports
+    // it, with its start time, so a recycled pid is never mistaken for it. See EndLaunchedProgram.
+    bool _launching;
+    (int Pid, DateTime StartTime)? _program;
+    // Set when the session's end chose to leave a launched program running (debug_stop terminate=false).
+    volatile bool _keepProgram;
 
     public int Pid => _pid;
 
@@ -44,7 +50,12 @@ public sealed class DapEngine : IDebugEngine
     public DapEngine(DapClient client)
     {
         _client = client;
-        _client.ProcessStarted += pid => { _pid = pid; _processStarted.TrySetResult(pid); };
+        _client.ProcessStarted += pid =>
+        {
+            _pid = pid;
+            if (_launching) _program = IdentifyLaunchedProgram(pid);
+            _processStarted.TrySetResult(pid);
+        };
         _client.Stopped += body =>
         {
             _state = SessionState.Stopped;
@@ -116,6 +127,7 @@ public sealed class DapEngine : IDebugEngine
             throw new FileNotFoundException(
                 $"The program '{program}' does not exist; nothing was launched. Pass the path to the built .dll (build the project first; it is usually under bin/<configuration>/<target framework>/).",
                 program);
+        _launching = true;
         _client.Start();
         await _client.RequestAsync("initialize", InitArgs(), ct);
         // The launch response may legitimately arrive only after configurationDone
@@ -243,8 +255,20 @@ public sealed class DapEngine : IDebugEngine
     public async Task TerminateAsync(bool terminateDebuggee, CancellationToken ct = default)
     {
         _ending = true;
-        try { await _client.RequestAsync("disconnect", new { terminateDebuggee }, ct, DisconnectTimeout); }
-        catch { /* adapter already gone, wedged, or cancelled: the caller disposes the engine, which kills it */ }
+        _keepProgram = !terminateDebuggee;
+        if (terminateDebuggee && _launching && _pid == 0)
+        {
+            // netcoredbg started the program, but its runtime never reached the debugger (the launch
+            // was abandoned at netcoredbg's startup limit, or failed earlier). netcoredbg does not know
+            // that process: a disconnect would not end it, netcoredbg would exit, and then nothing
+            // would lead to it any more (#60). End netcoredbg's tree now, while it still does.
+            _client.KillAdapterTree();
+        }
+        else
+        {
+            try { await _client.RequestAsync("disconnect", new { terminateDebuggee }, ct, DisconnectTimeout); }
+            catch { /* adapter already gone, wedged, or cancelled: the caller disposes the engine, which kills it */ }
+        }
         // Whatever the adapter did, the session is over: report it once (the code, if
         // netcoredbg sent 'exited' during the disconnect, was already reported).
         OnEnded(null);
@@ -505,6 +529,37 @@ public sealed class DapEngine : IDebugEngine
     {
         _ending = true;
         _client.Dispose();
+        if (!_keepProgram) EndLaunchedProgram();
         return ValueTask.CompletedTask;
+    }
+
+    // A process netcoredbg reported as the program it launched, if it is one: it exists, and it
+    // started after netcoredbg did. Null for a client with no netcoredbg process of its own.
+    (int, DateTime)? IdentifyLaunchedProgram(int pid)
+    {
+        if (_client.AdapterStartTime is not { } adapterStart) return null;
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            var start = p.StartTime;
+            return start >= adapterStart ? (pid, start) : null;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; } // already gone
+    }
+
+    // Disposing the client kills netcoredbg's process tree, which ends the program only while
+    // netcoredbg is alive. When netcoredbg is already gone (it died, or exited on a disconnect that
+    // did not end the program), nothing leads to the program any more: on Linux it is re-parented
+    // and can keep netcoredbg's pipes open, so even the lost connection goes unseen (#60). End it by
+    // the identity netcoredbg reported, unless the start time says the pid now belongs to another.
+    void EndLaunchedProgram()
+    {
+        if (_program is not { } program) return;
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(program.Pid);
+            if (p.StartTime == program.StartTime && !p.HasExited) p.Kill(entireProcessTree: true);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { /* already gone */ }
     }
 }
