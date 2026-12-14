@@ -23,7 +23,7 @@ public class DacLibraryPinTests
         {
             // Wait for the app to announce itself (runtime up, Tasks parked), then freeze it: the
             // DAC must only ever read a stopped target, as it does under the debugger.
-            while (await target.StandardOutput.ReadLineAsync() is { } line && !line.StartsWith("SampleApp PID=", StringComparison.Ordinal)) { }
+            while (await ChildPipes.StdoutLines(target).ReadLineAsync() is { } line && !line.StartsWith("SampleApp PID=", StringComparison.Ordinal)) { }
             using (var stop = Process.Start("kill", $"-STOP {target.Id}")!) await stop.WaitForExitAsync();
 
             using (var inspector = new TaskInspector())

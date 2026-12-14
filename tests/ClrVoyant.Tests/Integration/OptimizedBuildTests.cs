@@ -24,7 +24,7 @@ public sealed class OptimizedBuildTests
         var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg));
         try
         {
-            BuildOptimized(csproj, outDir);
+            await BuildOptimizedAsync(csproj, outDir);
             string dll = Path.Combine(outDir, "SampleApp.dll");
             Assert.True(File.Exists(Path.ChangeExtension(dll, ".pdb")), "optimized build must still ship a PDB");
 
@@ -63,7 +63,7 @@ public sealed class OptimizedBuildTests
         using var inspector = new ClrVoyant.Inspection.TaskInspector();
         try
         {
-            BuildOptimized(csproj, outDir);
+            await BuildOptimizedAsync(csproj, outDir);
             await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
             StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 20000));
@@ -98,7 +98,7 @@ public sealed class OptimizedBuildTests
         var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg), inspector);
         try
         {
-            BuildOptimized(csproj, outDir);
+            await BuildOptimizedAsync(csproj, outDir);
             await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
             StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 20000));
@@ -119,7 +119,7 @@ public sealed class OptimizedBuildTests
         }
     }
 
-    static void BuildOptimized(string csproj, string outDir)
+    static async Task BuildOptimizedAsync(string csproj, string outDir)
     {
         // -p:Optimize=true overrides the sample's <Optimize>false>; keep a portable PDB.
         var psi = new ProcessStartInfo("dotnet",
@@ -130,10 +130,11 @@ public sealed class OptimizedBuildTests
             UseShellExecute = false,
         };
         using var p = Process.Start(psi)!;
-        var outp = p.StandardOutput.ReadToEndAsync();
-        var err = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit(120000)) { try { p.Kill(true); } catch { } throw new TimeoutException("optimized build timed out"); }
+        var outp = ChildPipes.ReadToEnd(p.StandardOutput, "dotnet build stdout reader");
+        var err = ChildPipes.ReadToEnd(p.StandardError, "dotnet build stderr reader");
+        try { await p.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2)); }
+        catch (TimeoutException) { try { p.Kill(true); } catch { } throw new TimeoutException("optimized build timed out"); }
         if (p.ExitCode != 0)
-            throw new InvalidOperationException($"optimized build failed (exit {p.ExitCode}):\n{outp.Result}\n{err.Result}");
+            throw new InvalidOperationException($"optimized build failed (exit {p.ExitCode}):\n{await outp}\n{await err}");
     }
 }

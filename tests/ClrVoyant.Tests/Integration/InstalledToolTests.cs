@@ -29,14 +29,14 @@ public sealed class InstalledToolTests
         {
             // 1. Pack the tool (this stages netcoredbg for every supported RID).
             string serverCsproj = Path.Combine(TestPaths.RepoRoot, "src", "ClrVoyant.Server", "ClrVoyant.Server.csproj");
-            RunDotnet($"pack \"{serverCsproj}\" -c Release -o \"{packDir}\" --nologo", TimeSpan.FromMinutes(8));
+            await RunDotnetAsync($"pack \"{serverCsproj}\" -c Release -o \"{packDir}\" --nologo", TimeSpan.FromMinutes(8));
 
             string nupkg = Directory.GetFiles(packDir, "ClrVoyant.*.nupkg").Single();
             // ClrVoyant.<version>.nupkg -> <version>
             string version = Path.GetFileNameWithoutExtension(nupkg)["ClrVoyant.".Length..];
 
             // 2. Install it as a global tool from the local folder feed only.
-            RunDotnet(
+            await RunDotnetAsync(
                 $"tool install ClrVoyant --tool-path \"{toolDir}\" --add-source \"{packDir}\" --version {version} --ignore-failed-sources",
                 TimeSpan.FromMinutes(3));
 
@@ -45,16 +45,12 @@ public sealed class InstalledToolTests
 
             // 3. Drive the installed tool over MCP/stdio with fetching disabled, so the
             //    engine MUST resolve from the bundled per-RID payload or the loop fails.
-            var transport = new StdioClientTransport(new StdioClientTransportOptions
-            {
-                Name = "clrvoyant",
-                Command = toolExe,
-                EnvironmentVariables = new Dictionary<string, string?> { ["CLRVOYANT_NO_FETCH"] = "1" },
-            });
+            await using var server = new StdioServer(toolExe, [],
+                new Dictionary<string, string?> { ["CLRVOYANT_NO_FETCH"] = "1" });
 
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
             var ct = cts.Token;
-            await using var client = await McpClient.CreateAsync(transport, cancellationToken: ct);
+            await using var client = await server.ConnectAsync(ct);
 
             var launch = await client.CallToolAsync("debug_launch",
                 new Dictionary<string, object?> { ["program"] = TestPaths.SampleAppDll }, cancellationToken: ct);
@@ -87,7 +83,7 @@ public sealed class InstalledToolTests
         }
         finally
         {
-            try { RunDotnet($"tool uninstall ClrVoyant --tool-path \"{toolDir}\"", TimeSpan.FromMinutes(1), throwOnError: false); }
+            try { await RunDotnetAsync($"tool uninstall ClrVoyant --tool-path \"{toolDir}\"", TimeSpan.FromMinutes(1), throwOnError: false); }
             catch { /* best effort */ }
             try { Directory.Delete(work, recursive: true); } catch { /* best effort */ }
         }
@@ -102,7 +98,7 @@ public sealed class InstalledToolTests
         return sb.ToString();
     }
 
-    static void RunDotnet(string args, TimeSpan timeout, bool throwOnError = true)
+    static async Task RunDotnetAsync(string args, TimeSpan timeout, bool throwOnError = true)
     {
         var psi = new ProcessStartInfo("dotnet", args)
         {
@@ -111,15 +107,16 @@ public sealed class InstalledToolTests
             UseShellExecute = false,
         };
         using var p = Process.Start(psi)!;
-        var stdout = p.StandardOutput.ReadToEndAsync();
-        var stderr = p.StandardError.ReadToEndAsync();
-        if (!p.WaitForExit((int)timeout.TotalMilliseconds))
+        var stdout = ChildPipes.ReadToEnd(p.StandardOutput, "dotnet stdout reader");
+        var stderr = ChildPipes.ReadToEnd(p.StandardError, "dotnet stderr reader");
+        try { await p.WaitForExitAsync().WaitAsync(timeout); }
+        catch (TimeoutException)
         {
             try { p.Kill(true); } catch { }
             throw new TimeoutException($"`dotnet {args}` timed out after {timeout}.");
         }
         if (throwOnError && p.ExitCode != 0)
             throw new InvalidOperationException(
-                $"`dotnet {args}` exited {p.ExitCode}.\nSTDOUT:\n{stdout.Result}\nSTDERR:\n{stderr.Result}");
+                $"`dotnet {args}` exited {p.ExitCode}.\nSTDOUT:\n{await stdout}\nSTDERR:\n{await stderr}");
     }
 }
