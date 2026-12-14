@@ -6,7 +6,12 @@
 #   test    (read-only)  checks tag == package version, builds, runs the full test
 #                        suite, packs, writes SHA256SUMS, uploads the files.
 #   publish (OIDC)       runs NO repository code: verifies the checksums, attests
-#                        provenance, pushes to NuGet.org, creates the GitHub Release.
+#                        provenance, pushes to NuGet.org, waits until NuGet.org
+#                        serves that version, then creates the GitHub Release.
+#
+# A GitHub Release therefore means "installable from nuget.org now". If the wait
+# times out, re-run the failed `publish` job later: the push skips the version
+# already on NuGet.org, and the release step creates (or updates) the release.
 #
 # One-time setup (the publish job runs in the GitHub Environment `release`):
 #   1. GitHub: Settings -> Environments -> New environment `release` (add a
@@ -122,7 +127,8 @@ jobs:
     name: attest, publish & release
     needs: test
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Most of this is the wait for NuGet.org (up to 60 minutes, below).
+    timeout-minutes: 80
     environment: release     # gate + scopes NUGET_USER and the trusted-publishing policy
     permissions:
       contents: write          # gh release create
@@ -168,6 +174,43 @@ jobs:
           --api-key "$NUGET_API_KEY"
           --source https://api.nuget.org/v3/index.json
           --skip-duplicate
+
+      # NOTE: a GitHub Release must not appear before the version can be installed.
+      # NuGet.org accepts a push at once but serves the package only after validating
+      # and indexing it, which took about 25 minutes for 0.4.0. Glama rebuilds its
+      # listing on every GitHub Release with `dotnet tool install ClrVoyant` (the
+      # latest version on nuget.org), so a release created right after the push would
+      # make it build the previous version under the new number, and anyone installing
+      # right away would get that version too. Both endpoints are checked: index.json
+      # is the version list `dotnet tool install` resolves "latest" from, the .nupkg is
+      # what it then downloads. Paths on that endpoint are lowercase, the version
+      # included.
+      - name: Wait until NuGet.org serves this version
+        env:
+          TAG: ${{ github.ref_name }}
+          WAIT_MINUTES: '60'
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          v="${version,,}"
+          base="https://api.nuget.org/v3-flatcontainer/clrvoyant"
+          index_url="${base}/index.json"
+          nupkg_url="${base}/${v}/clrvoyant.${v}.nupkg"
+          start=$(date +%s)
+          deadline=$(( start + WAIT_MINUTES * 60 ))
+          # Body captured first: under pipefail, `curl | grep -q` can fail when grep
+          # exits early and curl gets SIGPIPE.
+          listed() { local idx; idx="$(curl -fsS --max-time 30 "${index_url}")" && grep -qF "\"${v}\"" <<<"${idx}"; }
+          served() { curl -fsS --max-time 30 --head -o /dev/null "${nupkg_url}"; }
+          until listed && served; do
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::NuGet.org accepted ClrVoyant ${version} but did not serve it within ${WAIT_MINUTES} minutes (${index_url} must list it, ${nupkg_url} must answer 200), so no GitHub Release was created. Re-run this job once it does: the push skips the existing version and the release is created then."
+              exit 1
+            fi
+            echo "$(( ($(date +%s) - start) / 60 )) min: ClrVoyant ${version} not served by NuGet.org yet; checking again in 30 s"
+            sleep 30
+          done
+          echo "ClrVoyant ${version} is installable from NuGet.org after $(( ($(date +%s) - start) / 60 )) min."
 
       - name: Create GitHub Release
         env:

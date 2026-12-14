@@ -10,6 +10,15 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Changed
+
+- **A GitHub Release is created only once its version is installable from NuGet.org.**
+  The release workflow used to create it seconds after the push, while NuGet.org was
+  still validating and indexing the package (about 25 minutes for 0.4.0), so an install
+  right after a release, or a rebuild triggered by it, would get the previous version. The
+  workflow now waits up to 60 minutes; if that runs out, re-running the job finishes
+  the release.
+
 ## [0.4.0] - 2026-12-14
 
 ### Breaking
