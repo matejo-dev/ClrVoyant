@@ -177,9 +177,10 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
 
     /// <summary>One window of the async await/continuation graph: every async state machine, and
     /// every other Task that continues into a Task or has several continuations, with what it
-    /// awaits and what it continues into. The heap is walked completely so the total is exact;
-    /// only the nodes inside the window are read in full.</summary>
-    public Page<AsyncNode> BuildAsyncGraph(int pid, long stopId, int offset, int max, CancellationToken ct = default)
+    /// awaits and what it continues into, optionally only the nodes whose status equals
+    /// <paramref name="status"/> (case-insensitive). The heap is walked completely so the total is
+    /// exact; only the nodes inside the window are read in full.</summary>
+    public Page<AsyncNode> BuildAsyncGraph(int pid, long stopId, string? status, int offset, int max, CancellationToken ct = default)
     {
         var nodes = new PageBuilder<AsyncNode>(offset, max);
         return Read(pid, stopId, ct, runtime =>
@@ -192,14 +193,15 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
                 try { flags = obj.ReadField<int>("m_stateFlags"); }
                 catch { continue; }
 
-                string status = StatusOf(flags);
-                var continuation = ReadContinuation(obj, status);
+                string taskStatus = StatusOf(flags);
+                if (status is not null && !taskStatus.Equals(status, StringComparison.OrdinalIgnoreCase)) continue;
+                var continuation = ReadContinuation(obj, taskStatus);
                 // Every state machine is kept, whether or not its method name was recovered;
                 // other Tasks only when something async waits on them.
                 bool keep = IsStateMachineBox(obj.Type)
                     || continuation.Address != 0
                     || continuation.NoneReason == WaitReasons.Several;
-                if (keep) nodes.Add(() => BuildNode(obj, status, continuation, stopId));
+                if (keep) nodes.Add(() => BuildNode(obj, taskStatus, continuation, stopId));
             }
             return nodes.Build();
         });

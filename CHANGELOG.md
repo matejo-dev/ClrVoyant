@@ -18,6 +18,11 @@ project version or the release workflow fails.
   read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
   timeout (GitHub issue #22).
 
+- **`get_async_graph` takes a `status` filter**, as `list_tasks` does. In a hung process
+  most of the graph is completed Tasks not yet collected; `status=WaitingForActivation`
+  keeps the pending ones, and `total` counts the matches.
+  ([#24](https://github.com/matejo-dev/ClrVoyant/issues/24))
+
 - **Read what a suspended async method holds.** Every Task returned by `list_tasks`,
   `get_task`, `get_async_graph` and `get_async_callstack` carries a `variablesReference`.
   `get_variables` on it lists the method's `this`, parameters and hoisted locals, or a plain
