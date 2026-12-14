@@ -45,12 +45,12 @@ public class IntegrationLifecycleTests
                 env: new Dictionary<string, string> { [EnvName] = "hello-env" });
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
             var stop = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, stop.State);
+            StopAssert.Stopped(mgr, stop);
             Assert.Contains("hello-env", await EvaluateAtTopFrameAsync(mgr, EvalEnv));
 
             await LifecycleTools.RestartDebugging(mgr);
             stop = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, stop.State);
+            StopAssert.Stopped(mgr, stop);
             Assert.Contains("hello-env", await EvaluateAtTopFrameAsync(mgr, EvalEnv));
         }
         finally { await CleanupAsync(mgr); }
@@ -70,8 +70,7 @@ public class IntegrationLifecycleTests
 
             var outcome = await ExecutionTools.Continue(mgr, null, 20000);
 
-            Assert.Equal(SessionState.Exited, outcome.State);
-            Assert.Equal(7, outcome.ExitCode);
+            StopAssert.ExitedWith(7, mgr, outcome);
             Assert.Equal(7, LifecycleTools.DebugStatus(mgr).ExitCode);
             Assert.Contains("SampleApp PID=", LifecycleTools.GetOutput(mgr).Text);
         }

@@ -34,7 +34,7 @@ public sealed class OptimizedBuildTests
             Assert.True(bp.Verified, "line breakpoint must bind on the optimized build");
 
             var stop = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, stop.State);
+            StopAssert.Stopped(mgr, stop);
             Assert.Equal(bp.Line, stop.Stop!.Line);
 
             // Locals survive optimization here (they are all used): names + values readable.
@@ -66,7 +66,7 @@ public sealed class OptimizedBuildTests
             BuildOptimized(csproj, outDir);
             await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
-            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 20000)).State);
+            StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 20000));
 
             var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;
             AsyncNode Node(string marker) => Assert.Single(graph, n => n.TypeName.Contains(marker, StringComparison.Ordinal));

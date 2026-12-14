@@ -12,7 +12,7 @@ public class IntegrationInspectionTests : IClassFixture<DebugSessionFixture>
     [Fact]
     public void Stopped_at_breakpoint_line()
     {
-        Assert.Equal(SessionState.Stopped, _fx.Stop.State);
+        StopAssert.Stopped(_fx.Mgr, _fx.Stop);
         Assert.Equal(TestPaths.BreakpointLine, _fx.Stop.Stop!.Line);
         Assert.Equal("breakpoint", _fx.Stop.Stop!.Reason);
     }
