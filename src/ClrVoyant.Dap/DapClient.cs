@@ -111,6 +111,14 @@ public sealed class DapClient : IDisposable
                 UseShellExecute = false,
             }
         };
+        // DIAGNOSTIC ONLY (not for merge): netcoredbg's protocol log and its own log, one folder
+        // per netcoredbg process, to see why an arm64 debuggee exits with 1 before printing.
+        if (Environment.GetEnvironmentVariable("CLRVOYANT_DIAG_NETCOREDBG_LOG_DIR") is { Length: > 0 } logRoot)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(logRoot, $"{DateTime.UtcNow:HHmmss.fff}-{Guid.NewGuid():N}")).FullName;
+            proc.StartInfo.Arguments += $" --engineLogging={Path.Combine(dir, "engine.log")} --log=file";
+            proc.StartInfo.WorkingDirectory = dir;
+        }
         proc.Start();
         return proc;
     }
