@@ -23,7 +23,8 @@ public class LaunchLoopDiagTests
             var mgr = new SessionManager(() => new DapEngine(netcoredbg));
             try
             {
-                var info = await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDll);
+                var sample = Environment.GetEnvironmentVariable("CLRVOYANT_DIAG_SAMPLE") is { Length: > 0 } d ? d : TestPaths.SampleAppDll;
+                var info = await LifecycleTools.DebugLaunch(mgr, sample);
                 var deadline = DateTime.UtcNow.AddSeconds(5);
                 string text = "";
                 while (DateTime.UtcNow < deadline)

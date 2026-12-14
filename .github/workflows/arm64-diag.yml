@@ -10,14 +10,11 @@ jobs:
   loop:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 40
-    name: launch loop (netcoredbg ${{ matrix.ncdbg }}, strace ${{ matrix.strace }})
+    name: launch loop (${{ matrix.variant }})
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { ncdbg: pinned, strace: 'yes' }
-          - { ncdbg: 3.2.0-1092, strace: 'yes' }
-          - { ncdbg: none, strace: 'no' }
+        variant: [current-net10, v040-net10, current-net9, current-net10-tc-off, no-debugger]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -30,65 +27,47 @@ jobs:
             8.0.x
       - name: Build
         run: dotnet build tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release
-      - name: Machine
-        run: |
-          nproc; free -m; uname -a
-          echo "== dmesg readable?"; sudo dmesg | tail -3 || echo "dmesg NOT readable"
       - name: Launch loop
         env:
-          NCDBG: ${{ matrix.ncdbg }}
-          STRACE: ${{ matrix.strace }}
+          VARIANT: ${{ matrix.variant }}
           VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
         run: |
+          set +e
           D="$RUNNER_TEMP/diag"; mkdir -p "$D"
-          if [ "$NCDBG" = none ]; then
-            # Without a debugger: start the sample directly and see whether it ever dies before its PID line.
-            dll=$(find samples/SampleApp/bin/Release/net10.0 -name SampleApp.dll | head -1)
+          sample="$PWD/samples/SampleApp/bin/Release/net10.0/SampleApp.dll"
+          case "$VARIANT" in
+            current-net9) sample="$PWD/samples/SampleApp/bin/Release/net9.0/SampleApp.dll" ;;
+            current-net10-tc-off) export DOTNET_TieredCompilation=0 ;;
+            v040-net10)
+              # The sample as released in 0.4.0, before the GetterProbe and PriceCache additions.
+              git fetch -q --depth=1 origin 95ba826571baebf810dfd6ca4bae13879054fe0e
+              git worktree add -q "$RUNNER_TEMP/old" FETCH_HEAD
+              dotnet build "$RUNNER_TEMP/old/samples/SampleApp/SampleApp.csproj" -c Release -f net10.0 | tail -2
+              sample="$RUNNER_TEMP/old/samples/SampleApp/bin/Release/net10.0/SampleApp.dll" ;;
+          esac
+          ls -la "$sample"
+          if [ "$VARIANT" = no-debugger ]; then
             died=0
             for i in $(seq 1 300); do
-              timeout 3 dotnet "$dll" > "$D/run.txt" 2>&1; rc=$?
-              if ! grep -q "SampleApp PID=" "$D/run.txt"; then died=$((died+1)); echo "run $i rc=$rc died"; cat "$D/run.txt"; fi
+              timeout 2 dotnet "$sample" > "$D/run.txt" 2>&1; rc=$?
+              if ! grep -q "SampleApp PID=" "$D/run.txt"; then died=$((died+1)); echo "run $i rc=$rc died"; head -5 "$D/run.txt"; fi
             done
             echo "TOTAL runs=300 died_early=$died"
             exit 0
           fi
-          if [ "$NCDBG" != pinned ]; then
-            mkdir -p "$RUNNER_TEMP/ncdbg"
-            curl -fsSL "https://github.com/Samsung/netcoredbg/releases/download/$NCDBG/netcoredbg-linux-arm64.tar.gz" | tar -xz -C "$RUNNER_TEMP/ncdbg"
-            export CLRVOYANT_DIAG_NETCOREDBG="$(find "$RUNNER_TEMP/ncdbg" -name netcoredbg -type f | head -1)"
-            "$CLRVOYANT_DIAG_NETCOREDBG" --version | head -2
-          fi
-          export CLRVOYANT_DIAG_LAUNCH_LOOP="$D/loop.txt" CLRVOYANT_DIAG_LAUNCHES=120
-          (vmstat -t 1 > "$D/vmstat.txt") & VM=$!
-          cmd="dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build --filter FullyQualifiedName~LaunchLoopDiagTests"
-          if [ "$STRACE" = yes ]; then
-            which strace || sudo apt-get install -y strace
-            strace -f -qq -tt -o "$D/strace.txt" -e trace=execve,exit_group,kill,tgkill,tkill,pidfd_send_signal,prctl,clone,clone3 \
-              -e signal=SIGKILL,SIGTERM,SIGINT,SIGABRT,SIGSEGV,SIGBUS,SIGILL,SIGTRAP,SIGHUP,SIGPIPE $cmd > "$D/test.log" 2>&1 || true
-          else
-            $cmd > "$D/test.log" 2>&1 || true
-          fi
-          kill $VM || true
-          tail -3 "$D/test.log"
-          echo "== died early"; grep "died=True" "$D/loop.txt" || echo none
+          export CLRVOYANT_DIAG_LAUNCH_LOOP="$D/loop.txt" CLRVOYANT_DIAG_LAUNCHES=200 CLRVOYANT_DIAG_SAMPLE="$sample"
+          which strace || sudo apt-get install -y strace
+          strace -f -qq -tt -o "$D/strace.txt" -e trace=execve,exit_group -e signal=SIGSEGV,SIGKILL,SIGABRT \
+            dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build \
+            --filter FullyQualifiedName~LaunchLoopDiagTests > "$D/test.log" 2>&1
+          tail -2 "$D/test.log"
+          grep "died=True" "$D/loop.txt" | head -20
           tail -1 "$D/loop.txt"
-          echo "== vmstat (min free MB, max run queue)"
-          awk 'NR>2 {f=$4/1024; if (min==""||f<min) min=f; if ($1>r) r=$1} END {print "min free", int(min), "MB; max runnable", r}' "$D/vmstat.txt"
-          if [ "$STRACE" = yes ]; then
-            for pid in $(grep "died=True" "$D/loop.txt" | sed -E 's/.*pid=([0-9]+).*/\1/'); do
-              echo "== strace for died pid $pid"
-              grep -E "^$pid " "$D/strace.txt" | grep -v prctl | tail -6
-              t=$(grep -- '--- SIGSEGV' "$D/strace.txt" | awk -v lo=$pid -v hi=$((pid+60)) '$1>=lo && $1<=hi {print $1}' | head -1)
-              echo "-- faulting thread $t: its name and its creator"
-              grep -E "^$t .*PR_SET_NAME" "$D/strace.txt" | head -3
-              grep -E "clone3?\(.*= $t$" "$D/strace.txt" | head -2
-              echo "-- signals sent to $pid"; grep -E "(kill|tgkill|pidfd_send_signal)\($pid[,)]" "$D/strace.txt" || echo "none recorded"
-            done
-          fi
-          echo "== kernel log"; sudo dmesg | grep -iE "segfault|traps:|killed process|out of memory|oom" | tail -20 || echo "no crash/oom lines"
+          echo "SIGSEGV kills: $(grep -c 'killed by SIGSEGV' "$D/strace.txt") lines; SEGV_ACCERR faults: $(grep -c 'SEGV_ACCERR' "$D/strace.txt")"
+          exit 0
       - name: Upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: loop-${{ matrix.ncdbg }}-strace-${{ matrix.strace }}
+          name: loop-${{ matrix.variant }}
           path: ${{ runner.temp }}/diag
