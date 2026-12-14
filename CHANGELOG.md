@@ -10,6 +10,19 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-14
+
+- Tool results still omit an unknown value (a page's `total`, the last page's `nextOffset`,
+  `wait_for_any_stop`'s `stop` on exit) instead of writing `"key": null`. The MCP SDK writes
+  nulls by default since 2.4.1, so the server now sets that serializer option itself; the
+  result shapes are the same as in 0.3.0.
+- Dependencies: ModelContextProtocol and ModelContextProtocol.AspNetCore 2.4.1,
+  System.Management 10.0.16.
+- The package readme declares the server name for the official MCP registry
+  (`io.github.matejo-dev/clrvoyant`).
+- CI builds the sidecar container image and checks that the server in it answers MCP
+  `initialize` over HTTP with the bearer token and refuses it (401) without.
+
 ## [0.3.0] - 2026-11-25
 
 ### Breaking
@@ -163,7 +176,8 @@ project version or the release workflow fails.
 
 First release.
 
-[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.1.0...v0.2.0

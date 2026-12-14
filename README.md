@@ -1,4 +1,5 @@
 # ClrVoyant
+<!-- mcp-name: io.github.matejo-dev/clrvoyant -->
 
 [![CI](https://github.com/matejo-dev/ClrVoyant/actions/workflows/ci.yml/badge.svg)](https://github.com/matejo-dev/ClrVoyant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/matejo-dev/ClrVoyant/blob/main/LICENSE)
