@@ -28,8 +28,10 @@ public static class DebugInstructions
         3. continue() — BLOCKS until the next stop and returns the new location. So do
            step_over / step_into / step_out. No separate "wait" call after them.
         4. At a stop: get_callstack -> get_scopes(frameId) -> get_variables(ref). Walk
-           variablesReference to expand nested objects. Prefer get_variables over
-           evaluate for plain inspection — evaluate EXECUTES code in the target.
+           variablesReference to expand nested objects. Reading is not free of side
+           effects: to show an object's properties the debugger calls their getters,
+           in the target. evaluate goes further and runs any expression you write: use
+           it only for what get_variables cannot show.
         5. For async: list_tasks / get_async_graph / get_async_callstack — they read
            the heap at a stop and list every in-flight Task with its state, and the
            await/continuation chains between them.
@@ -63,7 +65,10 @@ public static class DebugInstructions
           sessionId to pass, or that the target must be stopped): read it, then fix the call.
         - Breakpoints and locals need a PDB next to the .dll; Debug is the safest
           build, but an optimized (Release) build with a PDB also works.
-        - evaluate() can mutate state (it runs getters/methods) — treat as dangerous.
+        - Code runs in the target when you read: get_variables and get_exception_info call
+          property getters to show their values (a getter can create a field lazily, count,
+          log); evaluate runs whatever you write. A value that changed between two reads
+          may have been changed by the first read.
         - The async tools report what they read at one stop, and why a list is empty or a
           chain ends (awaitingEmptyReason, noContinuationReason, chainEnd; "unknown" when it
           could not be read). They do not prove more: a chain that comes back to a Task

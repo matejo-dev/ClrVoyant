@@ -11,6 +11,9 @@ report a vulnerability, see [SECURITY.md](../SECURITY.md).
   calls. It can mutate state or cause side effects. It is flagged destructive in its
   tool hints and dangerous in its description; prefer `get_variables` for plain
   inspection.
+- **`get_variables`** and **`get_exception_info`** run code too, though none the caller
+  writes: to show a property the debugger calls its getter in the debuggee, and a getter
+  can change state. They are not marked read-only.
 - **`debug_launch`** starts a new process (any .NET `.dll` the server's user can run),
   with arguments, a working directory and **environment variables of the caller's
   choosing** (`env`). Environment variables are an injection channel: for example

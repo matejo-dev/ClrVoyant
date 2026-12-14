@@ -107,8 +107,18 @@ static class Calc
 {
     public static int Compute(int n)
     {
+        var probe = GetterProbe.Shared;
         int squared = n * n;
         int offset = squared + 7;   // BREAKPOINT-TARGET
         return offset;
     }
+}
+
+// An object whose property getter changes it: each read of Reads counts itself in _reads.
+// Integration tests expand it to show that listing an object's children runs its getters.
+sealed class GetterProbe
+{
+    public static readonly GetterProbe Shared = new();
+    int _reads;
+    public int Reads => ++_reads;
 }

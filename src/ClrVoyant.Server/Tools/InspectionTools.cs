@@ -35,8 +35,8 @@ public static class InspectionTools
         CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).GetScopesAsync(frameId, cancellationToken);
 
-    [McpServerTool(Name = "get_variables", Title = "Expand a variablesReference", ReadOnly = true, OpenWorld = false)]
-    [Description("Expand a variablesReference (from get_scopes or a parent variable) into its child variables. Walk references to inspect nested objects. Returns a page { items, total, truncated, nextOffset }: at most 'max' children (a large collection is cut); when truncated, repeat with offset=nextOffset. total is omitted: the debugger does not report it.")]
+    [McpServerTool(Name = "get_variables", Title = "Expand a variablesReference", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("Expand a variablesReference (from get_scopes or a parent variable) into its child variables. Walk references to inspect nested objects. Fields are read as stored, but to show a property the debugger calls its getter in the target, which can change state (for example a field the getter creates lazily). Returns a page { items, total, truncated, nextOffset }: at most 'max' children (a large collection is cut); when truncated, repeat with offset=nextOffset. total is omitted: the debugger does not report it.")]
     public static Task<Page<Variable>> GetVariables(
         SessionManager sessions,
         [Description("variablesReference from a scope or a parent variable.")] int variablesReference,
@@ -47,7 +47,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).GetVariablesAsync(variablesReference, offset, max, cancellationToken);
 
     [McpServerTool(Name = "evaluate", Title = "Evaluate an expression in the debuggee", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Evaluate an expression in the context of a stack frame. ⚠️ DANGEROUS: evaluating an expression EXECUTES CODE in the debuggee (property getters, method calls) and can mutate state or cause side effects. Prefer get_variables for plain inspection.")]
+    [Description("Evaluate an expression in the context of a stack frame. ⚠️ DANGEROUS: evaluating an expression EXECUTES CODE in the debuggee (property getters, method calls) and can mutate state or cause side effects. For plain inspection use get_variables, which runs no code you write (it does call property getters to show their values).")]
     public static Task<EvaluateResult> Evaluate(
         SessionManager sessions,
         [Description("The expression to evaluate.")] string expression,
@@ -57,8 +57,8 @@ public static class InspectionTools
         CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).EvaluateAsync(expression, frameId, context, cancellationToken);
 
-    [McpServerTool(Name = "get_exception_info", Title = "Get the current exception", ReadOnly = true, OpenWorld = false)]
-    [Description("When stopped on an exception, get its type, message and details. Returns null if not stopped on an exception.")]
+    [McpServerTool(Name = "get_exception_info", Title = "Get the current exception", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
+    [Description("When stopped on an exception, get its type, message and details. Returns null if not stopped on an exception. The debugger reads the details through the exception's StackTrace and InnerException getters, which run in the target (an exception type can override StackTrace).")]
     public static Task<ExceptionInfo?> GetExceptionInfo(
         SessionManager sessions,
         [Description("Thread id; omit for the last stopped thread.")] int? threadId = null,
