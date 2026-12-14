@@ -4,6 +4,7 @@
 [![CI](https://github.com/matejo-dev/ClrVoyant/actions/workflows/ci.yml/badge.svg)](https://github.com/matejo-dev/ClrVoyant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/matejo-dev/ClrVoyant/blob/main/LICENSE)
 ![Debug targets: .NET 8/9/10](https://img.shields.io/badge/debug%20targets-.NET%208%20%7C%209%20%7C%2010-512BD4)
+[![matejo-dev/ClrVoyant MCP server](https://glama.ai/mcp/servers/matejo-dev/ClrVoyant/badges/score.svg)](https://glama.ai/mcp/servers/matejo-dev/ClrVoyant)
 
 A local **MCP server that lets an agent (e.g. Claude) debug .NET applications**:
 launch a program, set breakpoints, step, inspect variables / call stacks / threads, and
