@@ -169,7 +169,23 @@ public sealed class FakeAdapter : IDisposable
             base.Dispose(disposing);
         }
 
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        // DapClient reads on a dedicated thread with blocking reads: block until a chunk arrives.
+        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public override int Read(Span<byte> buffer)
+        {
+            if (_current is null || _offset >= _current.Length)
+            {
+                if (!_chunks.Reader.WaitToReadAsync().AsTask().GetAwaiter().GetResult()) return 0;
+                _chunks.Reader.TryRead(out _current);
+                _offset = 0;
+            }
+            int n = Math.Min(buffer.Length, _current!.Length - _offset);
+            _current.AsSpan(_offset, n).CopyTo(buffer);
+            _offset += n;
+            return n;
+        }
+
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;

@@ -21,6 +21,11 @@ namespace ClrVoyant.Dap;
 ///
 /// Every request is bounded (<see cref="DefaultRequestTimeout"/> unless overridden) and
 /// cancellable; a timed-out or cancelled request is removed from the pending table.
+///
+/// The adapter's stdout and stderr are read on two dedicated threads (<see cref="ReaderThread"/>),
+/// not on the thread pool: on Windows a spawned adapter's pipes are synchronous, and reading them
+/// with ReadAsync held two pool workers per adapter for its whole life (issue #45). Events are
+/// raised on the stdout reader thread, so their handlers must not block (see <see cref="Stopped"/>).
 /// </summary>
 public sealed class DapClient : IDisposable
 {
@@ -47,17 +52,22 @@ public sealed class DapClient : IDisposable
     readonly Stream? _stderr;
     readonly Process? _proc;
     readonly FrameReader _frames;
-    readonly CancellationTokenSource _lifetime = new();
     readonly SemaphoreSlim _writeLock = new(1, 1);
     readonly BoundedTextTail _diagnostics = new(DiagnosticsCapacity);
     readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
     readonly TaskCompletionSource<bool> _initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task _stderrDrain = Task.CompletedTask;
     IOException? _closed;
+    // When the adapter last sent a message and what it was, for the timeout error.
+    long _lastReceivedTicks;
+    string? _lastReceivedKind;
     int _seq;
     int _started;
     int _disposed;
 
+    // Every event below is raised on the thread that reads the adapter's output. A handler must
+    // return quickly and never block: while it runs, nothing drains the adapter's stdout, and an
+    // adapter that fills the pipe blocks on its next write (and so stops answering requests).
     public event Action<JsonElement>? Stopped;        // body of a 'stopped' event
     public event Action<JsonElement>? ExitedEvent;    // body of an 'exited' event ({ exitCode })
     public event Action<JsonElement>? TerminatedEvent; // body of a 'terminated' event
@@ -119,8 +129,8 @@ public sealed class DapClient : IDisposable
     public void Start()
     {
         if (Interlocked.Exchange(ref _started, 1) == 1) return;
-        if (_stderr is not null) _stderrDrain = Task.Run(DrainStderrAsync);
-        _ = Task.Run(ReadLoopAsync);
+        if (_stderr is not null) _stderrDrain = ReaderThread.Start("netcoredbg stderr reader", DrainStderr);
+        _ = ReaderThread.Start("netcoredbg stdout reader", ReadLoop);
     }
 
     public Task WaitInitializedAsync() => _initialized.Task;
@@ -152,6 +162,17 @@ public sealed class DapClient : IDisposable
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (limit != Timeout.InfiniteTimeSpan) cts.CancelAfter(limit);
+        // The response, the timeout and the caller's cancellation all complete the same TCS, and
+        // whichever does it first wins: a response the read loop has already processed is never
+        // turned into a timeout because the code awaiting it resumed late. This covers only a
+        // response already read; one still unread in the pipe at the deadline is a timeout.
+        using var deadline = cts.Token.Register(() =>
+        {
+            if (ct.IsCancellationRequested) tcs.TrySetCanceled(ct);
+            else tcs.TrySetException(new TimeoutException(TimeoutMessage(command, limit)));
+        });
+        // The TCS can fail with nobody awaiting it (timeout during the write, below).
+        _ = tcs.Task.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
         Task write = WriteFrameAsync(frame);
         // If we stop waiting for the write, its eventual failure must not go unobserved.
@@ -161,28 +182,31 @@ public sealed class DapClient : IDisposable
         {
             await write.WaitAsync(cts.Token).ConfigureAwait(false);
             written = true;
-            return await tcs.Task.WaitAsync(cts.Token).ConfigureAwait(false);
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            _pending.TryRemove(seq, out _);
+            throw;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            // The deadline passed while the request was still being written.
             _pending.TryRemove(seq, out _);
-            await AbortIfWriteStuckAsync(write, command).ConfigureAwait(false);
-            throw new TimeoutException(
-                $"DAP request '{command}' got no response from netcoredbg within " +
-                $"{limit.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s " +
-                "(the debuggee may be busy, or the adapter is wedged). A late answer is discarded.");
+            AbortIfWriteStuck(write, command);
+            throw new TimeoutException(TimeoutMessage(command, limit));
         }
         catch (OperationCanceledException)
         {
             _pending.TryRemove(seq, out _);
-            await AbortIfWriteStuckAsync(write, command).ConfigureAwait(false);
+            AbortIfWriteStuck(write, command);
             throw;
         }
         catch (Exception ex) when (!written)
         {
             // The write itself failed (broken pipe...): the stream is unusable.
             _pending.TryRemove(seq, out _);
-            await ConnectionLostAsync($"writing '{command}' failed: {ex.Message}", ex).ConfigureAwait(false);
+            ConnectionLost($"writing '{command}' failed: {ex.Message}", ex);
             ThrowIfClosed();
             throw;
         }
@@ -195,11 +219,22 @@ public sealed class DapClient : IDisposable
 
     // A frame that was only partly written leaves the stream out of sync, so an
     // unfinished write (timeout/cancel while blocked on a full pipe) is fatal.
-    async Task AbortIfWriteStuckAsync(Task write, string command)
+    void AbortIfWriteStuck(Task write, string command)
     {
         if (!write.IsCompleted)
-            await ConnectionLostAsync($"writing '{command}' did not complete; the adapter is not reading its input", null)
-                .ConfigureAwait(false);
+            ConnectionLost($"writing '{command}' did not complete; the adapter is not reading its input", null);
+    }
+
+    string TimeoutMessage(string command, TimeSpan limit)
+    {
+        long last = Interlocked.Read(ref _lastReceivedTicks);
+        string heard = last == 0
+            ? "It has sent nothing since the connection opened."
+            : string.Create(CultureInfo.InvariantCulture,
+                $"It last sent something {(DateTime.UtcNow.Ticks - last) / (double)TimeSpan.TicksPerSecond:0.#}s ago ({Volatile.Read(ref _lastReceivedKind)}).");
+        return $"DAP request '{command}' got no response from netcoredbg within " +
+            $"{limit.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture)}s " +
+            $"(the debuggee may be busy, or the adapter is wedged). {heard} A late answer is discarded.";
     }
 
     static byte[] Frame(byte[] body)
@@ -229,16 +264,18 @@ public sealed class DapClient : IDisposable
 
     // ---- read side ----
 
-    async Task ReadLoopAsync()
+    // Runs on its own thread (see Start). Blocking reads; ends when the stream ends or breaks,
+    // which a disposed client brings about by killing the adapter or disposing the stream.
+    void ReadLoop()
     {
         try
         {
             while (true)
             {
-                byte[]? frame = await _frames.ReadFrameAsync(_lifetime.Token).ConfigureAwait(false);
+                byte[]? frame = _frames.ReadFrame();
                 if (frame is null)
                 {
-                    await ConnectionLostAsync("the adapter closed its output stream", null).ConfigureAwait(false);
+                    ConnectionLost("the adapter closed its output stream", null);
                     return;
                 }
                 ProcessFrame(frame);
@@ -248,7 +285,7 @@ public sealed class DapClient : IDisposable
         {
             // Read failure or an unrecoverable framing error (no usable Content-Length,
             // so message boundaries are lost). Either way this connection is finished.
-            await ConnectionLostAsync($"reading from the adapter failed: {ex.Message}", ex).ConfigureAwait(false);
+            ConnectionLost($"reading from the adapter failed: {ex.Message}", ex);
         }
     }
 
@@ -278,6 +315,7 @@ public sealed class DapClient : IDisposable
     void Dispatch(JsonElement m)
     {
         if (m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("type", out var typeEl)) return;
+        NoteReceived(m, typeEl.GetString());
         switch (typeEl.GetString())
         {
             case "response":
@@ -298,6 +336,18 @@ public sealed class DapClient : IDisposable
                 DispatchEvent(m.GetProperty("event").GetString() ?? "", m.TryGetProperty("body", out var b) ? b : default);
                 break;
         }
+    }
+
+    void NoteReceived(JsonElement m, string? type)
+    {
+        string? name = type switch
+        {
+            "event" => m.TryGetProperty("event", out var e) ? e.GetString() : null,
+            "response" => m.TryGetProperty("command", out var c) ? c.GetString() : null,
+            _ => null,
+        };
+        Volatile.Write(ref _lastReceivedKind, type == "response" ? $"a response to '{name}'" : $"a '{name}' {type}");
+        Interlocked.Exchange(ref _lastReceivedTicks, DateTime.UtcNow.Ticks);
     }
 
     // Subscribers run on the read loop, so each call is isolated: a throwing handler is
@@ -339,14 +389,15 @@ public sealed class DapClient : IDisposable
     // tail as the adapter's stderr, so they show up if the connection later closes.
     void Note(string message) => _diagnostics.Append($"[clrvoyant] {message}\n");
 
-    async Task DrainStderrAsync()
+    // Runs on its own thread (see Start).
+    void DrainStderr()
     {
         try
         {
             using var reader = new StreamReader(_stderr!, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
             var buf = new char[1024];
             int n;
-            while ((n = await reader.ReadAsync(buf.AsMemory()).ConfigureAwait(false)) > 0)
+            while ((n = reader.Read(buf, 0, buf.Length)) > 0)
                 _diagnostics.Append(new string(buf, 0, n));
         }
         catch { /* stream closed on dispose / process exit */ }
@@ -354,25 +405,26 @@ public sealed class DapClient : IDisposable
 
     // ---- terminal state ----
 
-    async Task ConnectionLostAsync(string reason, Exception? error)
+    // Synchronous on purpose: it runs on the reader thread, and its waits must not need the
+    // thread pool. From a request (a failed or stuck write) it blocks at most the grace period.
+    void ConnectionLost(string reason, Exception? error)
     {
         if (IsClosed) return;
 
         // Give stderr a moment to finish and the process a moment to report its exit
         // code, so the error says WHY the adapter went away.
         string? exitInfo = null;
-        using (var grace = new CancellationTokenSource(CloseDiagnosticsGrace))
+        var graceEnd = DateTime.UtcNow + CloseDiagnosticsGrace;
+        try { _stderrDrain.Wait(CloseDiagnosticsGrace); } catch { /* best effort */ }
+        if (_proc is not null)
         {
-            try { await _stderrDrain.WaitAsync(grace.Token).ConfigureAwait(false); } catch { /* best effort */ }
-            if (_proc is not null)
+            try
             {
-                try
-                {
-                    await _proc.WaitForExitAsync(grace.Token).ConfigureAwait(false);
+                var left = graceEnd - DateTime.UtcNow;
+                if (_proc.WaitForExit(left > TimeSpan.Zero ? left : TimeSpan.Zero))
                     exitInfo = $" (adapter exit code {_proc.ExitCode})";
-                }
-                catch { /* still running or gone: no exit code to report */ }
             }
+            catch { /* gone: no exit code to report */ }
         }
 
         var sb = new StringBuilder("DAP connection to netcoredbg closed: ").Append(reason).Append(exitInfo).Append('.');
@@ -395,7 +447,6 @@ public sealed class DapClient : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         Close(new IOException("DAP connection to netcoredbg closed: the client was disposed."));
-        _lifetime.Cancel();
 
         // The process may exit between HasExited and Kill — that race is expected,
         // so swallow only that. Don't mask other failures (e.g. access denied).
@@ -427,14 +478,14 @@ public sealed class DapClient : IDisposable
         readonly byte[] _buf = new byte[MaxHeaderBytes];
         int _start, _end;
 
-        public async ValueTask<byte[]?> ReadFrameAsync(CancellationToken ct)
+        public byte[]? ReadFrame()
         {
             int headerLen;
             while ((headerLen = _buf.AsSpan(_start, _end - _start).IndexOf(HeaderEnd)) < 0)
             {
                 if (_end - _start >= MaxHeaderBytes)
                     throw new InvalidDataException($"DAP header exceeds {MaxHeaderBytes} bytes without a terminator.");
-                if (!await FillAsync(ct).ConfigureAwait(false))
+                if (!Fill())
                 {
                     if (_end == _start) return null; // clean end between frames
                     throw new EndOfStreamException("The stream ended in the middle of a DAP header.");
@@ -451,7 +502,7 @@ public sealed class DapClient : IDisposable
             if (_start == _end) _start = _end = 0;
             while (have < length)
             {
-                int n = await stream.ReadAsync(body.AsMemory(have), ct).ConfigureAwait(false);
+                int n = stream.Read(body.AsSpan(have));
                 if (n == 0) throw new EndOfStreamException("The stream ended in the middle of a DAP message body.");
                 have += n;
             }
@@ -459,7 +510,7 @@ public sealed class DapClient : IDisposable
         }
 
         // Read more bytes after the buffered ones; false at end of stream.
-        async ValueTask<bool> FillAsync(CancellationToken ct)
+        bool Fill()
         {
             if (_start > 0)
             {
@@ -467,7 +518,7 @@ public sealed class DapClient : IDisposable
                 _end -= _start;
                 _start = 0;
             }
-            int n = await stream.ReadAsync(_buf.AsMemory(_end), ct).ConfigureAwait(false);
+            int n = stream.Read(_buf.AsSpan(_end));
             _end += n;
             return n > 0;
         }
