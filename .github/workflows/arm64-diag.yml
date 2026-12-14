@@ -7,14 +7,18 @@ permissions:
   contents: read
 
 jobs:
-  diag:
+  loop:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 60
-    name: diag (${{ matrix.variant }})
+    timeout-minutes: 40
+    name: launch loop (netcoredbg ${{ matrix.ncdbg }}, strace ${{ matrix.strace }})
     strategy:
       fail-fast: false
       matrix:
-        variant: [baseline, wxe-off, serial]
+        include:
+          - { ncdbg: pinned, strace: 'no' }
+          - { ncdbg: pinned, strace: 'yes' }
+          - { ncdbg: 3.1.2-1054, strace: 'no' }
+          - { ncdbg: 3.2.0-1092, strace: 'no' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,37 +31,50 @@ jobs:
             8.0.x
       - name: Build
         run: dotnet build tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release
-      - name: Integration tests, repeated, with netcoredbg logs
-        env:
-          CLRVOYANT_REQUIRE_TARGET_RUNTIMES: '1'
-          VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
-          VARIANT: ${{ matrix.variant }}
+      - name: Machine
         run: |
-          extra=""
-          if [ "$VARIANT" = wxe-off ]; then export DOTNET_EnableWriteXorExecute=0; fi
-          if [ "$VARIANT" = serial ]; then extra="-- xUnit.ParallelizeTestCollections=false"; fi
-          uname -a; dotnet --list-runtimes
-          mkdir -p "$RUNNER_TEMP/diag"
-          for i in 1 2 3 4 5 6; do
-            export CLRVOYANT_DIAG_NETCOREDBG_LOG_DIR="$RUNNER_TEMP/diag/iter$i/ncdbg"
-            mkdir -p "$CLRVOYANT_DIAG_NETCOREDBG_LOG_DIR"
-            dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build \
-              --filter "FullyQualifiedName~Integration" --logger "console;verbosity=normal" $extra \
-              > "$RUNNER_TEMP/diag/iter$i/test.log" 2>&1 || echo "iteration $i had failures"
-            grep -E "Failed |Passed!|Failed!" "$RUNNER_TEMP/diag/iter$i/test.log" || true
-          done
-          echo "== netcoredbg sessions whose debuggee exited with 1"
-          # Launched debuggees that died before any request after configurationDone.
-          for f in "$RUNNER_TEMP"/diag/*/ncdbg/*/engine.log; do
-            if grep -q '"command":"launch"' "$f" && ! grep -q '"event":"stopped"' "$f" && grep -q '"event":"exited"' "$f"; then
-              echo "$f pid=$(grep -oE '"systemProcessId":[0-9]+' "$f" | head -1) $(grep -oE '"exitCode":[0-9-]+' "$f" | head -1)"
-            fi
-          done
-          echo "== kernel log"
-          sudo dmesg | grep -iE "segfault|traps:|killed process|oom|dotnet" | tail -100 || true
-      - name: Upload logs
+          nproc; free -m; uname -a
+          echo "== dmesg readable?"; sudo dmesg | tail -3 || echo "dmesg NOT readable"
+      - name: Launch loop
+        env:
+          NCDBG: ${{ matrix.ncdbg }}
+          STRACE: ${{ matrix.strace }}
+          VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
+        run: |
+          D="$RUNNER_TEMP/diag"; mkdir -p "$D"
+          if [ "$NCDBG" != pinned ]; then
+            mkdir -p "$RUNNER_TEMP/ncdbg"
+            curl -fsSL "https://github.com/Samsung/netcoredbg/releases/download/$NCDBG/netcoredbg-linux-arm64.tar.gz" | tar -xz -C "$RUNNER_TEMP/ncdbg"
+            export CLRVOYANT_DIAG_NETCOREDBG="$(find "$RUNNER_TEMP/ncdbg" -name netcoredbg -type f | head -1)"
+            "$CLRVOYANT_DIAG_NETCOREDBG" --version | head -2
+          fi
+          export CLRVOYANT_DIAG_LAUNCH_LOOP="$D/loop.txt" CLRVOYANT_DIAG_LAUNCHES=60
+          (vmstat -t 1 > "$D/vmstat.txt") & VM=$!
+          cmd="dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build --filter FullyQualifiedName~LaunchLoopDiagTests"
+          if [ "$STRACE" = yes ]; then
+            which strace || sudo apt-get install -y strace
+            strace -f -qq -tt -o "$D/strace.txt" -e trace=execve,exit_group,kill,tgkill,tkill,pidfd_send_signal \
+              -e signal=SIGKILL,SIGTERM,SIGINT,SIGABRT,SIGSEGV,SIGBUS,SIGILL,SIGTRAP,SIGHUP,SIGPIPE $cmd > "$D/test.log" 2>&1 || true
+          else
+            $cmd > "$D/test.log" 2>&1 || true
+          fi
+          kill $VM || true
+          tail -3 "$D/test.log"
+          echo "== died early"; grep "died=True" "$D/loop.txt" || echo none
+          tail -1 "$D/loop.txt"
+          echo "== vmstat (min free MB, max run queue)"
+          awk 'NR>2 {f=$4/1024; if (min==""||f<min) min=f; if ($1>r) r=$1} END {print "min free", int(min), "MB; max runnable", r}' "$D/vmstat.txt"
+          if [ "$STRACE" = yes ]; then
+            for pid in $(grep "died=True" "$D/loop.txt" | sed -E 's/.*pid=([0-9]+).*/\1/'); do
+              echo "== strace for died pid $pid"
+              grep -E "^$pid " "$D/strace.txt" | tail -8
+              echo "-- signals sent to $pid"; grep -E "(kill|tgkill|pidfd_send_signal)\($pid[,)]" "$D/strace.txt" || echo "none recorded"
+            done
+          fi
+          echo "== kernel log"; sudo dmesg | grep -iE "segfault|traps:|killed process|out of memory|oom" | tail -20 || echo "no crash/oom lines"
+      - name: Upload
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: arm64-diag-${{ matrix.variant }}
+          name: loop-${{ matrix.ncdbg }}-strace-${{ matrix.strace }}
           path: ${{ runner.temp }}/diag
