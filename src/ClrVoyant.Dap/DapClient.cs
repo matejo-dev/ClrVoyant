@@ -57,6 +57,7 @@ public sealed class DapClient : IDisposable
     readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> _pending = new();
     readonly TaskCompletionSource<bool> _initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     Task _stderrDrain = Task.CompletedTask;
+    Task _stdoutReader = Task.CompletedTask;
     IOException? _closed;
     // When the adapter last sent a message and what it was, for the timeout error.
     long _lastReceivedTicks;
@@ -130,7 +131,7 @@ public sealed class DapClient : IDisposable
     {
         if (Interlocked.Exchange(ref _started, 1) == 1) return;
         if (_stderr is not null) _stderrDrain = ReaderThread.Start("netcoredbg stderr reader", DrainStderr);
-        _ = ReaderThread.Start("netcoredbg stdout reader", ReadLoop);
+        _stdoutReader = ReaderThread.Start("netcoredbg stdout reader", ReadLoop);
     }
 
     public Task WaitInitializedAsync() => _initialized.Task;
@@ -266,12 +267,13 @@ public sealed class DapClient : IDisposable
 
     // Runs on its own thread (see Start). Blocking reads; ends when the stream ends or breaks,
     // which a disposed client brings about by killing the adapter or disposing the stream.
-    // NOTE: on Windows, disposing a pipe stream does not cancel a synchronous ReadFile already
-    // blocked on it in another thread; the read ends only when every write end of the pipe is
-    // closed. Dispose kills the adapter's whole process tree, which normally closes them all. A
-    // process outside that tree that inherited the write handle would keep this thread blocked
-    // for its own lifetime: a background thread, not a thread-pool worker. The ReadAsync this
-    // replaced could be cancelled, but it held a pool worker the whole time (issue #45).
+    // NOTE: a blocking read on a pipe ends only when every write end of the pipe is closed:
+    // disposing the stream does not cancel it (Windows), or waits for it (Linux), which is why
+    // Dispose closes the read side only after the readers end. Dispose kills the adapter's whole
+    // process tree, which normally closes every write end. A process outside that tree that
+    // inherited the write handle would keep this thread blocked, and the stream open, for its
+    // own lifetime: a background thread, not a thread-pool worker. The ReadAsync this replaced
+    // could be cancelled, but it held a pool worker the whole time (issue #45).
     void ReadLoop()
     {
         try
@@ -460,12 +462,24 @@ public sealed class DapClient : IDisposable
         catch (InvalidOperationException) { /* already exited */ }
         finally
         {
-            foreach (var s in new Stream?[] { _input, _output, _stderr })
-            {
-                try { s?.Dispose(); } catch { /* best effort */ }
-            }
-            _proc?.Dispose();
+            try { _output.Dispose(); } catch { /* best effort */ }
+            // A stream a reader thread may be blocked on is closed only after that reader has
+            // ended: on Linux, disposing a pipe stream waits for a blocking read on it to finish,
+            // so disposing it here would hang until the pipe's last write end closed. Killing the
+            // adapter above normally ends both reads at once. Process.Dispose closes the
+            // redirected streams too, so it waits as well. Never started: nothing reads them.
+            if (Interlocked.Exchange(ref _started, 1) == 0) DisposeReadSide();
+            else _ = Task.WhenAll(_stdoutReader, _stderrDrain).ContinueWith(_ => DisposeReadSide(), TaskScheduler.Default);
         }
+    }
+
+    void DisposeReadSide()
+    {
+        foreach (var s in new Stream?[] { _input, _stderr })
+        {
+            try { s?.Dispose(); } catch { /* best effort */ }
+        }
+        try { _proc?.Dispose(); } catch { /* best effort */ }
     }
 
     /// <summary>

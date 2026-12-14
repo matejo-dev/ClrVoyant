@@ -135,6 +135,9 @@ public sealed class FakeAdapter : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        // End of stream for the client's reader threads, which close their streams only then.
+        _toClient.Complete();
+        _stderr.Complete();
         Client.Dispose();
     }
 

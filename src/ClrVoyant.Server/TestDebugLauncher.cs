@@ -111,6 +111,7 @@ public sealed partial class TestDebugLauncher
                 ReaderThread.Start("dotnet test stdout reader", () => ReadLines(proc.StandardOutput, OnLine)),
                 ReaderThread.Start("dotnet test stderr reader", () => ReadLines(proc.StandardError, OnLine)),
             ];
+            owned.Readers = readers;
 
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(timeout);
@@ -188,6 +189,11 @@ public sealed partial class TestDebugLauncher
         readonly Process _proc;
         public OwnedProcess(Process proc) => _proc = proc;
 
+        /// <summary>The threads reading the driver's output. Process.Dispose closes the streams
+        /// they may be blocked on, which on Linux waits for the blocking read: so it waits for them
+        /// to end (the kill below normally ends them at once).</summary>
+        public Task[] Readers { get; set; } = [];
+
         public ValueTask DisposeAsync()
         {
             try
@@ -195,7 +201,13 @@ public sealed partial class TestDebugLauncher
                 if (!_proc.HasExited) _proc.Kill(entireProcessTree: true);
             }
             catch { /* already gone */ }
-            finally { _proc.Dispose(); }
+            finally
+            {
+                _ = Task.WhenAll(Readers).ContinueWith(_ =>
+                {
+                    try { _proc.Dispose(); } catch { /* best effort */ }
+                }, TaskScheduler.Default);
+            }
             return ValueTask.CompletedTask;
         }
     }
