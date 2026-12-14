@@ -103,6 +103,9 @@ See [ADR-0013](adr/0013-bounded-paged-tool-results.md).
 `{ file?, line?, reason?, threadId?, stopId }` and is present only while stopped: once
 the target resumes, exits or restarts it is absent, so an earlier stop never looks
 current. `exitCode` is present once the debuggee has exited and the debugger reported it.
+On Linux, a process killed by a signal (a crash such as SIGSEGV, or a kill) is reported
+with `exitCode` 1: netcoredbg logs the signal but does not pass it on, so 1 cannot be told
+apart from a program that called `exit(1)`.
 
 ### Ownership: what `debug_stop` ends
 

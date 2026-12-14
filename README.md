@@ -270,6 +270,16 @@ gets them from ClrMD. The price is focus: .NET only, headless.
 - `evaluate` runs code in the target: treat it as dangerous.
 - `pause` is best-effort: netcoredbg cannot always break into a freely running process,
   and it needs a thread known from an earlier stop.
+- **linux-arm64: a launched program can crash at startup under the debugger.** Sometimes,
+  in its first second, a crash (SIGSEGV) in a runtime thread, which looks like a stack
+  overflow, kills it, and it is reported as exited with code 1. It was seen with .NET 9
+  and 10. With `DOTNET_TieredCompilation=0` (pass it in `debug_launch`'s `env`) it did not
+  happen in 200 test launches, at the cost of a slower startup and no tiered or PGO
+  optimization in the debuggee. The cause is in the
+  runtime or netcoredbg, not yet known
+  ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)).
+- **On Linux, exit code 1 may be a crash.** netcoredbg reports a process killed by a signal
+  as exit code 1; read `get_output`, and do not take a 1 as the program's own exit code.
 - **The bundled netcoredbg differs by OS:** 3.2.0-1092 on Windows, 3.1.3-1062 on Linux (the
   3.2.0 Linux builds need glibc 2.38, so they do not start on Debian 12 or Ubuntu 22.04,
   where 3.1.3 does). 3.1.3 fails a whole `get_callstack` when a frame on the stack is
