@@ -46,7 +46,8 @@ jobs:
         run: dotnet build tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release
       - name: Tools
         run: |
-          sudo apt-get install -y -q gdb strace > /dev/null
+          sudo apt-get update -q > /dev/null
+          sudo apt-get install -y -q --no-install-recommends gdb strace > /dev/null
           dotnet tool install -g dotnet-symbol > /dev/null
           # The runtime's debug symbols from the Microsoft symbol server, put next to the
           # libraries where gdb looks for them.
