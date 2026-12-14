@@ -214,7 +214,7 @@ message.
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId?, address, status, typeName, asyncMethod?, continuation?, stopId, variablesReference }`. `variablesReference` [expands into the Task's state](#variables-read-from-the-heap). `taskId` is `Task.Id`, present only once the runtime has assigned it, which it does when something first reads it. `asyncMethod` is the method whose async state machine the Task is, as in the graph; `continuation` is the type of what runs when it completes (for a Task an async method awaits, that type names the method); absent on a Task that has completed, whose continuations have already run. `total` counts every match of the filter. |
+| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId?, address, status, typeName, asyncMethod?, asyncType?, continuation?, stopId, variablesReference }`. `variablesReference` [expands into the Task's state](#variables-read-from-the-heap). `taskId` is `Task.Id`, present only once the runtime has assigned it, which it does when something first reads it. `asyncMethod` and `asyncType` are as in the graph; `continuation` is the type of what runs when it completes (for a Task an async method awaits, that type names the method); absent on a Task that has completed, whose continuations have already run. `total` counts every match of the filter. |
 | `get_task` `RO` | `address` (hex `0x...` or decimal), `sessionId?`, `stopId?` | One task as above, or `null` if the address is not a Task. A malformed address is an error result. With `stopId`, a stop that is not the current one is an error result and nothing is read; without it, the address is read at the current stop. |
 | `get_async_graph` `RO` | `status?` (as for `list_tasks`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of [async nodes](#async-nodes): every async state machine, and every other Task that continues into a Task or has several continuations; with `status`, only those in that state (`WaitingForActivation` leaves out the completed Tasks not yet collected). `total` counts every match. |
 | `get_async_callstack` `RO` | `address`, `sessionId?`, `stopId?` | Array of [async nodes](#async-nodes): the continuation chain starting at the given Task. The last node has `chainEnd`, why the walk stopped there. An address that is not a Task gives `[]`. Not paged. `stopId` as for `get_task`. |
@@ -249,7 +249,7 @@ Nothing runs in the debuggee on this path, unlike variables the debugger reads.
 
 ### Async nodes
 
-`{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId, awaitingEmptyReason?, awaiterType?, awaitedObjectType?, noContinuationReason?, continuationType?, chainEnd?, variablesReference }`
+`{ address, status, asyncMethod?, asyncType?, typeName, awaiting[], continuationAddress?, stopId, awaitingEmptyReason?, awaiterType?, awaitedObjectType?, noContinuationReason?, continuationType?, chainEnd?, variablesReference }`
 
 - `variablesReference` [expands into the Task's state](#variables-read-from-the-heap), as on
   `list_tasks`.
@@ -257,6 +257,10 @@ Nothing runs in the debuggee on this path, unlike variables the debugger reads.
 - `asyncMethod` is the method whose state machine the Task is, when the compiler-generated
   type name gives it. It is absent for a Task that is not a state machine and for an async
   lambda, whose generated name contains the enclosing method's name, not its own.
+- `asyncType` is the type that method, or the async lambda, is written in, with its
+  namespace (`Shop.Pricing.CachedPriceSource`; `Outer+Inner` for a nested type). Two methods
+  of the same name in different types differ here, so a method re-entered through another
+  type shows. It is absent for a Task that is not a state machine.
 - `awaiting` lists the Tasks the state machine is suspended on. When it is empty,
   `awaitingEmptyReason` says why:
 

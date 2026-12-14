@@ -52,20 +52,20 @@ public class ToolResultShapeTests
     [Fact]
     public void An_async_node_writes_the_reasons_that_apply_and_omits_the_others()
     {
-        var parked = new AsyncNode("0x10", "WaitingForActivation", "Run", "Box<Run>", ["0x20"], null, 7,
+        var parked = new AsyncNode("0x10", "WaitingForActivation", "Run", "Jobs", "Box<Run>", ["0x20"], null, 7,
             null, null, null, WaitReasons.NotATask, "System.Threading.Tasks.Task+SetOnInvokeMres", WaitReasons.NotATask);
-        var onChannel = new AsyncNode("0x30", "WaitingForActivation", null, "Box<lambda>", [], "0x40", 7,
+        var onChannel = new AsyncNode("0x30", "WaitingForActivation", null, "Jobs", "Box<lambda>", [], "0x40", 7,
             WaitReasons.AwaiterHoldsNoTask, "ValueTaskAwaiter<Int32>", "AsyncOperation<Int32>", null, null);
 
         var p = JsonDocument.Parse(JsonSerializer.Serialize(parked, McpRegistration.ToolJson)).RootElement;
         var c = JsonDocument.Parse(JsonSerializer.Serialize(onChannel, McpRegistration.ToolJson)).RootElement;
 
         Assert.Equal(
-            ["address", "status", "asyncMethod", "typeName", "awaiting", "stopId", "noContinuationReason", "continuationType", "chainEnd", "variablesReference"],
+            ["address", "status", "asyncMethod", "asyncType", "typeName", "awaiting", "stopId", "noContinuationReason", "continuationType", "chainEnd", "variablesReference"],
             p.EnumerateObject().Select(x => x.Name));
         Assert.Equal("notATask", p.GetProperty("chainEnd").GetString());
         Assert.Equal(
-            ["address", "status", "typeName", "awaiting", "continuationAddress", "stopId", "awaitingEmptyReason", "awaiterType", "awaitedObjectType", "variablesReference"],
+            ["address", "status", "asyncType", "typeName", "awaiting", "continuationAddress", "stopId", "awaitingEmptyReason", "awaiterType", "awaitedObjectType", "variablesReference"],
             c.EnumerateObject().Select(x => x.Name));
         Assert.Equal("awaiterHoldsNoTask", c.GetProperty("awaitingEmptyReason").GetString());
     }

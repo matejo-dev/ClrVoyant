@@ -15,7 +15,7 @@ namespace ClrVoyant.Server.Tools;
 public static class TaskTools
 {
     [McpServerTool(Name = "list_tasks", Title = "List managed Tasks", ReadOnly = true, OpenWorld = false)]
-    [Description("Enumerate the managed Tasks on the heap of a stopped target (the 'Tasks window' equivalent), with status, the async method whose state machine the Task is (absent for other Tasks and for async lambdas), and the type of its continuation. Optionally filter by status (e.g. 'WaitingForActivation', 'Running', 'Faulted'). Returns a page { items, total, truncated, nextOffset }: at most 'max' tasks (total counts every match); when truncated, repeat with offset=nextOffset, or narrow with 'status'." + TaskReferenceNote)]
+    [Description("Enumerate the managed Tasks on the heap of a stopped target (the 'Tasks window' equivalent), with status, the async method whose state machine the Task is (absent for other Tasks and for async lambdas) and the type it is written in (asyncType, also given for a lambda), and the type of its continuation. Optionally filter by status (e.g. 'WaitingForActivation', 'Running', 'Faulted'). Returns a page { items, total, truncated, nextOffset }: at most 'max' tasks (total counts every match); when truncated, repeat with offset=nextOffset, or narrow with 'status'." + TaskReferenceNote)]
     public static Task<Page<TaskInfo>> ListTasks(
         SessionManager sessions,
         TaskInspector inspector,

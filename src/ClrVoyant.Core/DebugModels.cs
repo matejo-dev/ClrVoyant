@@ -82,7 +82,9 @@ public sealed record ExceptionInfo(string TypeName, string Description, string? 
 /// <paramref name="TaskId"/> is <c>Task.Id</c> once the runtime has assigned it, which it does only
 /// when something first reads it; null before that.
 /// <paramref name="AsyncMethod"/> is the method whose async state machine this Task is, when its
-/// name could be recovered; <paramref name="Continuation"/> is the type of what runs when it
+/// name could be recovered; <paramref name="AsyncType"/> is the type that method, or the async
+/// lambda, is written in, which tells apart two methods of the same name in different types.
+/// <paramref name="Continuation"/> is the type of what runs when it
 /// completes. <paramref name="StopId"/> is the stop whose heap it was read from: its
 /// <paramref name="Address"/> means this Task only at that stop. <paramref name="VariablesReference"/>
 /// expands, with get_variables at the same stop, into the async method's <c>this</c>, parameters and
@@ -93,6 +95,7 @@ public sealed record TaskInfo(
     string Status,
     string TypeName,
     string? AsyncMethod,
+    string? AsyncType,
     string? Continuation,
     long StopId,
     int VariablesReference = 0);
@@ -104,6 +107,7 @@ public sealed record TaskInfo(
 /// holds something other than a Task. <paramref name="ContinuationAddress"/> is the Task resumed
 /// when this one completes; when it is absent, <paramref name="NoContinuationReason"/> says why,
 /// with <paramref name="ContinuationType"/> when the continuation is not a Task.
+/// <paramref name="AsyncMethod"/> and <paramref name="AsyncType"/> are as on <see cref="TaskInfo"/>.
 /// <paramref name="StopId"/> is the stop whose heap it was read from: the addresses mean these
 /// Tasks only at that stop. <paramref name="ChainEnd"/> is set on the last node of an async call
 /// stack only: why the walk stopped there. <paramref name="VariablesReference"/> is as on
@@ -112,6 +116,7 @@ public sealed record AsyncNode(
     string Address,
     string Status,
     string? AsyncMethod,
+    string? AsyncType,
     string TypeName,
     IReadOnlyList<string> Awaiting,
     string? ContinuationAddress,
