@@ -6,6 +6,41 @@ namespace ClrVoyant.Tests;
 
 public class ProcessListerTests
 {
+    // ---- CPU time ----
+
+    [Fact]
+    public void Cpu_time_of_a_process_grows_while_it_computes()
+    {
+        var first = ProcessLister.CpuTime(Environment.ProcessId);
+        Assert.NotNull(first);
+
+        // Spin until the reading moves by 50 ms (Linux counts in clock ticks, usually 10 ms);
+        // a loaded machine can only make this take longer, not fail, within the bound.
+        var watch = Stopwatch.StartNew();
+        TimeSpan? now = first;
+        while (now - first < TimeSpan.FromMilliseconds(50) && watch.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            for (int i = 0; i < 1_000_000; i++) Thread.SpinWait(1);
+            now = ProcessLister.CpuTime(Environment.ProcessId);
+        }
+
+        Assert.True(now - first >= TimeSpan.FromMilliseconds(50), $"CPU time went from {first} to {now} in {watch.Elapsed}");
+    }
+
+    [Fact]
+    public void Cpu_time_is_absent_for_a_pid_that_names_no_process()
+    {
+        Assert.Null(ProcessLister.CpuTime(0)); // on Windows pid 0 is the Idle process: never a debuggee
+        Assert.Null(ProcessLister.CpuTime(-1));
+
+        var psi = new ProcessStartInfo("dotnet") { UseShellExecute = false, RedirectStandardOutput = true };
+        psi.ArgumentList.Add("--version");
+        int pid;
+        using (var gone = Process.Start(psi)!) { gone.StandardOutput.ReadToEnd(); gone.WaitForExit(); pid = gone.Id; }
+        // Reaped once disposed and waited for; a pid recycled this fast would be a coincidence.
+        Assert.Null(ProcessLister.CpuTime(pid));
+    }
+
     // ---- the real process table ----
 
     [Fact]

@@ -51,8 +51,13 @@ public sealed record DebugOutput(string Category, string Text);
 
 /// <summary>The captured tail of a session's debuggee output (get_output).
 /// <paramref name="Truncated"/> is true when earlier output is not included, either
-/// dropped by the capture cap or cut by the requested limit.</summary>
-public sealed record SessionOutput(string Text, bool Truncated, SessionState State, int? ExitCode);
+/// dropped by the capture cap or cut by the requested limit. <paramref name="ReadAt"/> is the
+/// server's UTC time of this read; <paramref name="LastOutputAt"/> is when the server last
+/// received stdout/stderr from the debuggee (absent if none since the launch or restart), so
+/// the two together say how long the process has been silent.</summary>
+public sealed record SessionOutput(
+    string Text, bool Truncated, SessionState State, int? ExitCode,
+    DateTimeOffset ReadAt, DateTimeOffset? LastOutputAt);
 
 /// <summary>A running OS process, for discovery before debug_attach (e.g. finding
 /// the app process inside a shared-PID-namespace POD).</summary>

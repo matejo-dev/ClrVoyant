@@ -64,11 +64,21 @@ public static class LifecycleTools
     }
 
     [McpServerTool(Name = "debug_status", Title = "Get a debug session's state", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the current state of a debug session (starting/running/stopped/exited) and, when stopped, the current stop: location and stopId.")]
+    [Description("Get the current state of a debug session (starting/running/stopped/exited) and, when stopped, the current stop: location and stopId. Also the processor time the debuggee has used so far (cpuTimeMs, absent once it has ended or when it cannot be read) and the time of this read (readAt): call it twice while the target runs; cpuTimeMs growing means it is working, flat means it waits (a lock, I/O, a sleep).")]
     public static SessionInfo DebugStatus(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null)
-        => sessions.Resolve(sessionId).ToInfo();
+    {
+        var info = sessions.Resolve(sessionId).ToInfo();
+        // After the process ends its pid may name another process: report no CPU time then.
+        bool alive = info.State is not (SessionState.Exited or SessionState.Faulted);
+        var cpu = alive ? ProcessLister.CpuTime(info.Pid) : null;
+        return info with
+        {
+            CpuTimeMs = cpu is { } t ? (long)t.TotalMilliseconds : null,
+            ReadAt = DateTimeOffset.UtcNow,
+        };
+    }
 
     [McpServerTool(Name = "debug_stop", Title = "End a debug session", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
     [Description("End the debug session. By default the debuggee is KILLED if this server started it (debug_launch, the test host behind debug_test, or a child process auto-attached from such a session), but only DETACHED from — left running — if the session was created by debug_attach (including a child auto-attached from an attached session). Pass 'terminate' to force either: true kills the process even if you only attached to it; false detaches and leaves it running (for a debug_test session the 'dotnet test' run is always ended with the session, so false cannot keep it alive; for a debug_launch session, a process whose console output goes through the debugger may fail when it next writes). Returns 'stopped'.")]
@@ -83,7 +93,7 @@ public static class LifecycleTools
     }
 
     [McpServerTool(Name = "get_output", Title = "Get the debuggee's captured output", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the captured stdout/stderr of the debuggee (the most recent part, oldest dropped past a fixed cap), plus the session state and the exit code if it has exited. Use it to see what a crashed or finished process printed. Works in any state; output of a debug_attach'ed process is captured only if the debugger relays it.")]
+    [Description("Get the captured stdout/stderr of the debuggee (the most recent part, oldest dropped past a fixed cap), plus the session state and the exit code if it has exited, the time of this read (readAt) and when output was last received (lastOutputAt, absent if none yet): their difference is how long the process has printed nothing. Use it to see what a crashed or finished process printed. Works in any state; output of a debug_attach'ed process is captured only if the debugger relays it.")]
     public static SessionOutput GetOutput(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null,

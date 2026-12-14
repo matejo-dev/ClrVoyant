@@ -42,6 +42,8 @@ public sealed class Session : IAsyncDisposable
     // process cannot grow the server without limit; get_output reads it.
     const int OutputCapacityChars = 64 * 1024;
     readonly BoundedTextTail _output = new(OutputCapacityChars);
+    // UTC ticks of the last stdout/stderr received, 0 when none since the launch or restart.
+    long _lastOutputTicks;
     int? _exitCode;
     string? _faultMessage;
 
@@ -139,10 +141,14 @@ public sealed class Session : IAsyncDisposable
     public SessionOutput GetOutput(int maxChars)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxChars, 1);
+        // The time of the last output is read before the text, and stamped after the append:
+        // the text then holds at least the output that time names, never less.
+        long lastTicks = Interlocked.Read(ref _lastOutputTicks);
         // Read the flag first: output arriving in between can only make it more true.
         bool dropped = _output.Dropped;
         string text = _output.GetTail(maxChars);
-        return new SessionOutput(text, dropped || _output.Length > text.Length, State, ExitCode);
+        return new SessionOutput(text, dropped || _output.Length > text.Length, State, ExitCode,
+            DateTimeOffset.UtcNow, lastTicks == 0 ? null : new DateTimeOffset(lastTicks, TimeSpan.Zero));
     }
 
     void OnStopped(StopLocation loc)
@@ -163,7 +169,9 @@ public sealed class Session : IAsyncDisposable
     void OnOutput(DebugOutput o)
     {
         // The debugger's own chatter (module loads, etc.) is not the debuggee's output.
-        if (o.Category is "stdout" or "stderr") _output.Append(o.Text);
+        if (o.Category is not ("stdout" or "stderr")) return;
+        _output.Append(o.Text);
+        Interlocked.Exchange(ref _lastOutputTicks, DateTimeOffset.UtcNow.UtcTicks);
     }
 
     void OnExited(int? code)
@@ -695,6 +703,7 @@ public sealed class Session : IAsyncDisposable
             TakeWaiterLocked()?.TrySetResult(new StopOutcome(SessionState.Exited, null));
         }
         _output.Clear();
+        Interlocked.Exchange(ref _lastOutputTicks, 0);
 
         try
         {

@@ -77,6 +77,35 @@ public class IntegrationLifecycleTests
         finally { await CleanupAsync(mgr); }
     }
 
+    [Fact]
+    public async Task Status_reads_the_cpu_time_of_the_running_debuggee_and_output_its_last_line_time()
+    {
+        var mgr = NewManager();
+        try
+        {
+            // SampleApp prints a tick line every 500 ms: wait for one through get_output.
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDll);
+            var watch = Stopwatch.StartNew();
+            SessionOutput output;
+            while (!(output = LifecycleTools.GetOutput(mgr)).Text.Contains("tick", StringComparison.Ordinal))
+            {
+                Assert.True(watch.Elapsed < Bound, $"no tick line in {Bound}: '{output.Text}'");
+                await Task.Delay(100);
+            }
+            Assert.NotNull(output.LastOutputAt);
+            Assert.True(output.ReadAt >= output.LastOutputAt.Value);
+
+            // The pid read is the debuggee's (started by netcoredbg), and it has run code.
+            var first = LifecycleTools.DebugStatus(mgr);
+            Assert.Equal(SessionState.Running, first.State);
+            Assert.True(first.CpuTimeMs > 0, $"cpuTimeMs={first.CpuTimeMs} for pid {first.Pid}");
+            var second = LifecycleTools.DebugStatus(mgr);
+            Assert.True(second.CpuTimeMs >= first.CpuTimeMs);
+            Assert.True(second.ReadAt >= first.ReadAt);
+        }
+        finally { await CleanupAsync(mgr); }
+    }
+
     // ---- kill vs detach ----
 
     static Process StartExternalSample()
