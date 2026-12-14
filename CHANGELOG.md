@@ -67,8 +67,9 @@ project version or the release workflow fails.
   `error: 0x80004005`) that says neither what was rejected nor what to try. The error now gives
   the cause measured for each code: no method matches a call (wrong name or argument count, or
   an argument not exactly of the parameter's type, since netcoredbg converts none, not even to
-  `object`; also `nameof`), or a call it cannot resolve (a type without its namespace, an unknown
-  name, a generic method). A syntax kind the evaluator lacks is named with what it does accept,
+  `object`, or a generic method whose type arguments are not written; also `nameof`), or a call
+  it cannot resolve (a type without its namespace, an unknown name, a type whose assembly the
+  target has not loaded yet). A syntax kind the evaluator lacks is named with what it does accept,
   and the tool description, the playbook and `docs/tools.md` say which subset of C# it evaluates
   (GitHub issue #28).
 

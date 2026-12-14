@@ -13,6 +13,7 @@ public class EvaluateErrorsTests
         Assert.StartsWith("netcoredbg could not evaluate the expression (error: 0x80070057, with no reason). It answers this when no method matches a call", text);
         Assert.Contains("exactly the parameter's type", text);
         Assert.Contains("RuntimeHelpers.GetHashCode(this)", text);
+        Assert.Contains("Task.FromResult<int>(1), not Task.FromResult(1)", text);
         Assert.Contains("nameof", text);
     }
 
@@ -22,7 +23,8 @@ public class EvaluateErrorsTests
         string text = EvaluateErrors.Describe("error: 0x80004005");
         Assert.Contains("for a call it cannot resolve", text);
         Assert.Contains("System.Math.Max, not Math.Max", text);
-        Assert.Contains("generic", text);
+        Assert.Contains("an assembly the target has not loaded yet", text);
+        Assert.DoesNotContain("generic", text); // generic methods resolve; only inferring their type arguments fails (0x80070057)
     }
 
     [Fact]

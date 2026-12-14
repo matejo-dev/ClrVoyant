@@ -22,10 +22,14 @@ public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSes
     // double, not a class instance to object (the case RuntimeHelpers.GetHashCode(this) hits).
     [InlineData("System.Math.Sqrt(n)", "no method matches a call")]
     [InlineData("System.Object.ReferenceEquals(probe, probe)", "no method matches a call")]
-    // error: 0x80004005 - a type without its namespace, an unknown name before the call, a generic method.
+    // ... and a generic method whose type arguments are left to inference.
+    [InlineData("System.Threading.Tasks.Task.FromResult(1)", "no method matches a call")]
+    // error: 0x80004005 - a type without its namespace, an unknown name before the call, and a type
+    // whose assembly the target has not loaded (the sample never uses Regex; if it ever does, pick
+    // another type it does not load).
     [InlineData("Math.Max(n, 3)", "for a call it cannot resolve")]
     [InlineData("NoType.Method()", "for a call it cannot resolve")]
-    [InlineData("System.Linq.Enumerable.Empty<int>()", "for a call it cannot resolve")]
+    [InlineData("System.Text.RegularExpressions.Regex.Escape(\"a\")", "for a call it cannot resolve")]
     // A syntax kind the evaluator lacks.
     [InlineData("(long)n", "does not support this kind of expression (CastExpression)")]
     [InlineData("new object()", "does not support this kind of expression (ObjectCreationExpression)")]
@@ -46,6 +50,7 @@ public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSes
     [InlineData("System.Int32.MaxValue", "2147483647")]
     [InlineData("n.Equals(squared)", "true")]
     [InlineData("System.Math.Sqrt(4.0)", "2")]
+    [InlineData("System.Array.Empty<int>()", "{int[0]}")] // a generic method, its type argument written
     public async Task What_the_guidance_says_is_supported_evaluates(string expression, string result)
         => Assert.Equal(result, (await InspectionTools.Evaluate(fx.Mgr, expression)).Result);
 
