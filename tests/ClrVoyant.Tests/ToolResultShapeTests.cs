@@ -61,11 +61,11 @@ public class ToolResultShapeTests
         var c = JsonDocument.Parse(JsonSerializer.Serialize(onChannel, McpRegistration.ToolJson)).RootElement;
 
         Assert.Equal(
-            ["address", "status", "asyncMethod", "typeName", "awaiting", "stopId", "noContinuationReason", "continuationType", "chainEnd"],
+            ["address", "status", "asyncMethod", "typeName", "awaiting", "stopId", "noContinuationReason", "continuationType", "chainEnd", "variablesReference"],
             p.EnumerateObject().Select(x => x.Name));
         Assert.Equal("notATask", p.GetProperty("chainEnd").GetString());
         Assert.Equal(
-            ["address", "status", "typeName", "awaiting", "continuationAddress", "stopId", "awaitingEmptyReason", "awaiterType", "awaitedObjectType"],
+            ["address", "status", "typeName", "awaiting", "continuationAddress", "stopId", "awaitingEmptyReason", "awaiterType", "awaitedObjectType", "variablesReference"],
             c.EnumerateObject().Select(x => x.Name));
         Assert.Equal("awaiterHoldsNoTask", c.GetProperty("awaitingEmptyReason").GetString());
     }

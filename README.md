@@ -133,8 +133,10 @@ for the rest.
   lines) then `debug_attach`.
 - **Debug a unit test in one step**: `debug_test(project[, testName])` runs the test
   host suspended, attaches, and breaks in your test or production code.
-- **Understand stuck `async` code**: every in-flight `Task` with its state, and the
-  await/continuation graph (`list_tasks`, `get_async_graph`).
+- **Understand stuck `async` code**: every in-flight `Task` with its state, the
+  await/continuation graph (`list_tasks`, `get_async_graph`), and what each suspended
+  async method holds (`this`, parameters, locals), read from memory on a launched or an
+  attached process.
 - **Debug several processes at once**: multi-session, `wait_for_any_stop` to learn which
   one stopped, exited or lost its debugger; optional child-process auto-attach.
 - **Debug without source**: with only a build's DLLs and PDBs, `list_methods` finds method

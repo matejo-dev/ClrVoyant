@@ -15,7 +15,7 @@ decisions themselves, not reconstructed long after.
 | # | Title | Status | Date |
 |---|---|---|---|
 | [0001](0001-standalone-headless-mcp-server.md) | Standalone headless MCP server (not IDE automation) | Accepted | 2026-06-03 |
-| [0002](0002-two-engines-one-contract.md) | Two engines (netcoredbg + ClrMD) behind one IDE-neutral contract | Accepted | 2026-06-03 |
+| [0002](0002-two-engines-one-contract.md) | Two engines (netcoredbg + ClrMD) behind one IDE-neutral contract | Accepted (updated 2026-12-14) | 2026-06-03 |
 | [0003](0003-modern-dotnet-only.md) | Modern .NET only (8/9/10); drop .NET Framework | Accepted (updated 2026-11-25) | 2026-06-03 |
 | [0004](0004-wait-based-execution-model.md) | Wait-based execution model | Accepted (updated 2026-11-25) | 2026-06-03 |
 | [0005](0005-multi-session-from-the-start.md) | Multi-session from the start | Accepted (updated 2026-11-25, 2026-12-14) | 2026-06-03 |
@@ -26,7 +26,8 @@ decisions themselves, not reconstructed long after.
 | [0010](0010-pod-remote-debug-topology.md) | Remote/POD debugging topology (sidecar) | Accepted (updated 2026-11-25) | 2026-06-04 |
 | [0011](0011-supported-architectures.md) | Supported architectures (x64 + linux-arm64) | Accepted (updated 2026-11-25) | 2026-06-04 |
 | [0012](0012-tool-errors-as-results.md) | Tool errors are returned as results, from one dispatch-boundary filter | Accepted | 2026-11-25 |
-| [0013](0013-bounded-paged-tool-results.md) | Bounded, paged tool results | Accepted | 2026-11-25 |
+| [0013](0013-bounded-paged-tool-results.md) | Bounded, paged tool results | Accepted (updated 2026-12-14) | 2026-11-25 |
+| [0014](0014-heap-backed-variables.md) | Variables read from the heap share the debugger's variablesReference space | Accepted | 2026-12-14 |
 
 ## Format
 

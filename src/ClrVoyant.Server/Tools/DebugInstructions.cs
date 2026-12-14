@@ -34,7 +34,11 @@ public static class DebugInstructions
            it only for what get_variables cannot show.
         5. For async: list_tasks / get_async_graph / get_async_callstack — they read
            the heap at a stop and list every in-flight Task with its state, and the
-           await/continuation chains between them.
+           await/continuation chains between them. Every Task they return carries a
+           variablesReference: get_variables on it shows a suspended async method's
+           this, parameters and locals (a method with no frame to inspect), or a plain
+           Task's fields. These are read from memory: fields only, no getter runs, and
+           each object carries its address, so two equal addresses are one object.
         6. restart_debugging() to rerun with the same breakpoints (and env); clear_all_breakpoints
            to reset. debug_stop when done: it kills a process you launched (and children auto-attached from it), but only
            detaches from one you attached to (the process keeps running).
@@ -59,8 +63,8 @@ public static class DebugInstructions
           return { items, total, truncated, nextOffset } with at most 'max' items. When
           truncated is true, call again with offset=nextOffset for the next page; narrow
           with filters (list_tasks status, list_methods typeFilter/methodFilter) first.
-          nextOffset is absent on the last page; total is absent for get_variables (the
-          debugger does not report it).
+          nextOffset is absent on the last page; total is absent for get_variables when
+          the debugger answers (it does not report one), present when read from the heap.
         - A failed call returns an error result whose text says what to do (for example which
           sessionId to pass, or that the target must be stopped): read it, then fix the call.
         - Breakpoints and locals need a PDB next to the .dll; Debug is the safest
@@ -68,7 +72,8 @@ public static class DebugInstructions
         - Code runs in the target when you read: get_variables and get_exception_info call
           property getters to show their values (a getter can create a field lazily, count,
           log); evaluate runs whatever you write. A value that changed between two reads
-          may have been changed by the first read.
+          may have been changed by the first read. Variables reached from a Task's
+          variablesReference are the exception: read from memory, nothing runs.
         - The async tools report what they read at one stop, and why a list is empty or a
           chain ends (awaitingEmptyReason, noContinuationReason, chainEnd; "unknown" when it
           could not be read). They do not prove more: a chain that comes back to a Task

@@ -21,7 +21,7 @@ namespace ClrVoyant.Inspection;
 /// one breakpoint open the heap once. A per-pid lock makes reuse safe under
 /// concurrent multi-session access (a target is never disposed while in use).
 /// </summary>
-public sealed class TaskInspector : IDisposable
+public sealed partial class TaskInspector : IDisposable, IHeapReader
 {
     // Not a primary constructor: dt/runtime are used both to initialize members and
     // again in Dispose(), which trips CS9124 (primary-ctor parameter captured into
@@ -378,6 +378,10 @@ public sealed class TaskInspector : IDisposable
         public StateMachineView(ClrObject o) { _object = o; _isObject = true; }
         public StateMachineView(ClrValueType v) { _value = v; }
         public ClrType? Type => _isObject ? _object.Type : _value.Type;
+        /// <summary>Where its fields are read from: an object's address, or a struct's data inside the box.</summary>
+        public ulong Address => _isObject ? _object.Address : _value.Address;
+        /// <summary>True when <see cref="Address"/> points at a struct's data, not at an object.</summary>
+        public bool Interior => !_isObject;
         public int ReadState() => _isObject ? _object.ReadField<int>(StateField) : _value.ReadField<int>(StateField);
         public ClrObject ReadObject(string field) => _isObject ? _object.ReadObjectField(field) : _value.ReadObjectField(field);
         public ClrValueType ReadStruct(string field) => _isObject ? _object.ReadValueTypeField(field) : _value.ReadValueTypeField(field);

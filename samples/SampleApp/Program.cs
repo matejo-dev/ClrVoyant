@@ -49,6 +49,13 @@ Func<Task> lambdaInMain = async () => await Task.Delay(Timeout.Infinite);
 roots.Add(lambdaInMain());
 roots.Add(Workers.ReadInLambda(channel.Reader));
 
+// A suspended async method with state to read from its Task (no frame exists for it): a
+// parameter, a local kept across the await, and `this` with a field and a primary-constructor
+// capture, which the debugger does not list but the heap read does.
+var quantity = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+roots.Add(quantity);
+roots.Add(new PriceCache(["SKU-1"]).PriceAsync("SKU-1", quantity.Task));
+
 // Faulted: observed so it doesn't crash on exit.
 var faulted = Task.Run(() => throw new InvalidOperationException("boom"));
 try { await Task.WhenAny(faulted); } catch { }
@@ -121,4 +128,30 @@ sealed class GetterProbe
     public static readonly GetterProbe Shared = new();
     int _reads;
     public int Reads => ++_reads;
+}
+
+sealed class PriceCache(IReadOnlyList<string> known)
+{
+    readonly SemaphoreSlim _misses = new(1, 1);
+    // One field of each kind of value the heap read formats or expands. They exist to be read
+    // from the heap by the tests, never by the program.
+#pragma warning disable CS0414 // assigned but never used
+    readonly (decimal Price, DateTime At) _last = (9.99m, new DateTime(2026, 12, 14, 8, 30, 0, DateTimeKind.Utc));
+    readonly TimeSpan _ttl = TimeSpan.FromMinutes(5);
+    readonly Guid _id = new("0f8fad5b-d9cb-469f-a165-70867728950e");
+    readonly DayOfWeek _closed = DayOfWeek.Sunday;
+    readonly int[] _tiers = [1, 5, 10];
+    readonly char _symbol = 'E';
+    readonly bool _enabled = true;
+    readonly double _rate = 0.25;
+    readonly long _balance = -42;
+#pragma warning restore CS0414
+
+    public async Task<decimal> PriceAsync(string sku, Task<int> quantity)
+    {
+        decimal unit = known.Contains(sku) ? 12.5m : 0m;
+        await _misses.WaitAsync();
+        try { return unit * await quantity; }
+        finally { _misses.Release(); }
+    }
 }

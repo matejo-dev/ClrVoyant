@@ -43,3 +43,11 @@ testability, not to support multiple control engines we don't have.
 
 - **DAP-only** — simplest, but no Tasks view: gives up the whole differentiator.
 - **ClrMD-only** — no live control (can't drive break/step). Insufficient.
+
+
+## Update (2026-12-14)
+
+The two identity spaces now meet in one place. A `variablesReference` can be backed by either
+engine: Tasks returned by the async tools carry one that ClrMD reads (a suspended async method's
+state, then the objects below it), and `get_variables` takes it like a debugger reference. The
+agent still does not choose an engine. See [ADR-0014](0014-heap-backed-variables.md).

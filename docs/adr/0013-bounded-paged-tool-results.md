@@ -52,3 +52,10 @@ These four tools return a **page** instead of a bare array:
   data is frozen at one stop anyway and offsets are easier for a model to use. Rejected.
 - **Streaming/notifications.** Not needed for results of this size; see
   [ADR-0004](0004-wait-based-execution-model.md) on the transport surface. Rejected.
+
+
+## Update (2026-12-14)
+
+`get_variables` now has a second source: variables read from the heap
+([ADR-0014](0014-heap-backed-variables.md)). Their number is known, so their pages carry an exact
+`total`; pages the debugger answers still omit it. An absent `total` keeps meaning "unknown".

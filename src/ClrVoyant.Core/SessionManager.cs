@@ -12,12 +12,20 @@ namespace ClrVoyant.Core;
 public sealed class SessionManager : IAsyncDisposable
 {
     readonly Func<IDebugEngine> _engineFactory;
+    readonly IHeapReader? _heapReader;
     readonly ConcurrentDictionary<string, Session> _sessions = new();
     readonly Channel<QueuedStop> _stops = Channel.CreateUnbounded<QueuedStop>();
     int _counter;
     volatile string? _activeId;
 
-    public SessionManager(Func<IDebugEngine> engineFactory) => _engineFactory = engineFactory;
+    /// <param name="engineFactory">Makes the debugger engine of each new session.</param>
+    /// <param name="heapReader">Reads heap-backed variablesReferences for every session (ADR-0014);
+    /// without one, those references cannot be read.</param>
+    public SessionManager(Func<IDebugEngine> engineFactory, IHeapReader? heapReader = null)
+    {
+        _engineFactory = engineFactory;
+        _heapReader = heapReader;
+    }
 
     /// <summary>An event waiting to be read by wait_for_any_stop, with the session's stop
     /// sequence when it happened (see <see cref="Session.IsCurrent"/>).</summary>
@@ -95,7 +103,7 @@ public sealed class SessionManager : IAsyncDisposable
     Session CreateSession()
     {
         var id = $"s{Interlocked.Increment(ref _counter)}";
-        var session = new Session(id, _engineFactory());
+        var session = new Session(id, _engineFactory()) { HeapReader = _heapReader };
         // Only events that no resume operation was waiting for are fanned in here (a
         // breakpoint hit while idle, stopAtEntry, a process exiting unobserved). Events
         // consumed by continue/step never reach this. A session that is no longer
