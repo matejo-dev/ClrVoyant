@@ -7,7 +7,8 @@ namespace ClrVoyant.Tests;
 /// directly as an <see cref="ILogger"/>, or as a provider on a host's logging builder.</summary>
 sealed class RecordingLog : ILogger, ILoggerProvider
 {
-    public sealed record Entry(string Category, LogLevel Level, string Message);
+    /// <summary>One log call. <paramref name="Error"/> is the message of the exception logged with it, if any.</summary>
+    public sealed record Entry(string Category, LogLevel Level, string Message, string? Error = null);
 
     readonly ConcurrentQueue<Entry> _entries = new();
 
@@ -21,13 +22,13 @@ sealed class RecordingLog : ILogger, ILoggerProvider
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
     public bool IsEnabled(LogLevel logLevel) => true;
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        => _entries.Enqueue(new Entry("", logLevel, formatter(state, exception)));
+        => _entries.Enqueue(new Entry("", logLevel, formatter(state, exception), exception?.Message));
 
     sealed class Scoped(string category, ConcurrentQueue<Entry> sink) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel logLevel) => true;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-            => sink.Enqueue(new Entry(category, logLevel, formatter(state, exception)));
+            => sink.Enqueue(new Entry(category, logLevel, formatter(state, exception), exception?.Message));
     }
 }

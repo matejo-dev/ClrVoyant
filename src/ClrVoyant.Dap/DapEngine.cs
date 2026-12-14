@@ -100,9 +100,22 @@ public sealed class DapEngine : IDebugEngine
     // before giving up rather than hanging forever.
     static readonly TimeSpan ReadyTimeout = TimeSpan.FromSeconds(15);
 
+    /// <summary>The start of the error for a launch netcoredbg abandoned because the program's
+    /// runtime did not reach the debugger in time (see <see cref="LaunchAsync"/>).</summary>
+    public const string StartupTimeoutMessage = "netcoredbg started the program, but no .NET runtime in it reached the debugger within 5 s";
+
+    /// <exception cref="FileNotFoundException">The program does not exist; nothing was started.</exception>
+    /// <exception cref="InvalidOperationException">netcoredbg abandoned the launch after its 5 s
+    /// startup wait (<see cref="StartupTimeoutMessage"/>).</exception>
     public async Task LaunchAsync(LaunchRequest request, CancellationToken ct = default)
     {
         string program = Path.GetFullPath(request.Program);
+        // netcoredbg accepts a program that does not exist: the launch is reported as successful and the
+        // session as Running (measured with 3.2.0 on Windows).
+        if (!File.Exists(program))
+            throw new FileNotFoundException(
+                $"The program '{program}' does not exist; nothing was launched. Pass the path to the built .dll (build the project first; it is usually under bin/<configuration>/<target framework>/).",
+                program);
         _client.Start();
         await _client.RequestAsync("initialize", InitArgs(), ct);
         // The launch response may legitimately arrive only after configurationDone
@@ -124,7 +137,20 @@ public sealed class DapEngine : IDebugEngine
         // No request timeout: this response is bounded by ReadyTimeout below instead.
         var launch = Observed(_client.RequestAsync("launch", launchArgs, ct, Timeout.InfiniteTimeSpan));
         await WaitReadyOrThrowAsync(launch, ct);
-        await _client.RequestAsync("configurationDone", null, ct);
+        // configurationDone is where netcoredbg starts the program. It then gives the program's runtime
+        // a fixed 5000 ms (startupWaitTimeout, not configurable in 3.1.3 or 3.2.0) to start and reach
+        // the debugger, and answers a bare E_FAIL when that runs out. Measured: a file that is not a .NET
+        // program fails that way after about 5 s. Seen on CI runners: launches of a runtime not yet
+        // started on that machine (net8.0, net9.0) failing that way after 5 s, and passing on a rerun.
+        try { await _client.RequestAsync("configurationDone", null, ct); }
+        catch (DapException ex) when (ex.AdapterMessage?.EndsWith("0x80004005", StringComparison.Ordinal) == true)
+        {
+            throw new InvalidOperationException(
+                $"{StartupTimeoutMessage}, netcoredbg's fixed limit, so it abandoned the launch ({ex.AdapterMessage}). " +
+                $"Either '{program}' is not a .NET program the debugger can run (a .dll built for .NET 8, 9 or 10), " +
+                "or its runtime started too slowly: a runtime's first start on a slow or busy machine can take longer. " +
+                "Check the path; if it is right, call debug_launch again.", ex);
+        }
         await ObserveStartAsync(launch, ct);
         await WaitProcessAsync(ct);
         if (_state == SessionState.Starting) _state = SessionState.Running;

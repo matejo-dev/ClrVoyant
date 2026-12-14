@@ -2,6 +2,7 @@ using System.Diagnostics;
 using ClrVoyant.Core;
 using ClrVoyant.Dap;
 using ClrVoyant.Server.Tools;
+using Microsoft.Extensions.Logging;
 
 namespace ClrVoyant.Tests.Integration;
 
@@ -236,7 +237,10 @@ public class IntegrationControlTests
     {
         var mgr = NewManager();
         var opts = new ClrVoyant.Server.AutoAttachOptions { Enabled = true };
-        var watcher = new ClrVoyant.Server.ChildProcessWatcher(mgr, opts);
+        // The watcher logs each failed attach (and retries it): a failure below shows them.
+        var log = new RecordingLog();
+        using var loggers = LoggerFactory.Create(b => b.SetMinimumLevel(LogLevel.Trace).AddProvider(log));
+        var watcher = new ClrVoyant.Server.ChildProcessWatcher(mgr, opts, loggers.CreateLogger<ClrVoyant.Server.ChildProcessWatcher>());
         Process? child = null;
         try
         {
@@ -250,7 +254,9 @@ public class IntegrationControlTests
                 await Task.Delay(300);
             }
             var sessions = mgr.List();
-            Assert.Equal(2, sessions.Count); // parent + auto-attached child
+            // parent + auto-attached child
+            Assert.True(sessions.Count == 2, $"expected 2 sessions, got {sessions.Count}; attach failures: " +
+                string.Join(" | ", log.Entries.Select(e => $"{e.Message}: {e.Error}").DefaultIfEmpty("none logged")));
 
             // The attached session is the real child of the launched parent, not some other process.
             var attached = sessions.Single(s => s.SessionId != parent.SessionId);

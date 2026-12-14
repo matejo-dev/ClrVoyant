@@ -10,6 +10,15 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`debug_launch` says why a launch failed.** A `program` that does not exist used to be
+  accepted: netcoredbg started the .NET host on it and the session was reported `Running`. It is now an error, and nothing is started. A launch netcoredbg abandons after its
+  fixed 5 s wait for the program's runtime used to fail with a bare `Failed command
+  'configurationDone' : 0x80004005`. It now says what happened and the two causes seen: a file
+  that is not a .NET program, or a runtime that started too slowly (a first start on a slow or
+  busy machine), so that calling it again is worth it.
+
 ### Added
 
 - **`continue` and `step_*` say when the timeout ended the wait.** Their result carries
