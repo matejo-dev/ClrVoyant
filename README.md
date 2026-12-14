@@ -271,10 +271,11 @@ gets them from ClrMD. The price is focus: .NET only, headless.
 - `pause` is best-effort: netcoredbg cannot always break into a freely running process,
   and it needs a thread known from an earlier stop.
 - **linux-arm64: a launched program can crash at startup under the debugger.** Sometimes,
-  in its first second, a stack overflow in a runtime thread kills it (SIGSEGV), and it is
-  reported as exited with code 1. It was seen with .NET 9 and 10 and needs tiered
-  compilation on; with `DOTNET_TieredCompilation=0` (pass it in `debug_launch`'s `env`) it
-  did not happen in testing, at the cost of slower code in the debuggee. The cause is in the
+  in its first second, a crash (SIGSEGV) in a runtime thread, which looks like a stack
+  overflow, kills it, and it is reported as exited with code 1. It was seen with .NET 9
+  and 10. With `DOTNET_TieredCompilation=0` (pass it in `debug_launch`'s `env`) it did not
+  happen in 200 test launches, at the cost of a slower startup and no tiered or PGO
+  optimization in the debuggee. The cause is in the
   runtime or netcoredbg, not yet known
   ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)).
 - **On Linux, exit code 1 may be a crash.** netcoredbg reports a process killed by a signal

@@ -16,10 +16,10 @@ static class ChildProcessEnvironment
 #pragma warning restore CA2255
     internal static void Apply()
     {
-        // On linux-arm64 a debuggee launched under netcoredbg sometimes crashes at startup with
-        // a stack overflow in a runtime thread (SIGSEGV), which netcoredbg reports as exit code 1.
-        // It needs tiered compilation on: with DOTNET_TieredCompilation=0 it did not happen in 200
-        // launches, against 6 in 200 with it on. The defect is in the runtime or netcoredbg, not in
+        // On linux-arm64 a debuggee launched under netcoredbg sometimes crashes at startup: a
+        // SIGSEGV in a runtime thread, which looks like a stack overflow, reported by netcoredbg
+        // as exit code 1. With DOTNET_TieredCompilation=0 it did not happen in 200 launches,
+        // against 6 in 200 with it on. The defect is in the runtime or netcoredbg, not in
         // ClrVoyant; see https://github.com/matejo-dev/ClrVoyant/issues/44.
         // NOTE: on arm64 the tests therefore no longer run debuggees the way users run them by
         // default; this hides the crash from CI, including whether it gets worse or gets fixed.

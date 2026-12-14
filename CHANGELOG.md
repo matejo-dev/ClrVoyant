@@ -13,10 +13,10 @@ project version or the release workflow fails.
 ### Fixed
 
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
-  and on Linux a crash reads as exit code 1.** A stack overflow in a runtime thread
-  sometimes kills a .NET 9 or 10 debuggee in its first second (SIGSEGV); it needs tiered
-  compilation on, and `DOTNET_TieredCompilation=0` in `debug_launch`'s `env` avoided it in
-  testing. netcoredbg reports any process killed by a signal as exit code 1, so the
+  and on Linux a crash reads as exit code 1.** A crash (SIGSEGV) in a runtime thread, which
+  looks like a stack overflow, sometimes kills a .NET 9 or 10 debuggee in its first second;
+  with `DOTNET_TieredCompilation=0` in `debug_launch`'s `env` it did not happen in 200 test
+  launches. netcoredbg reports any process killed by a signal as exit code 1, so the
   guidance and the docs now say that a 1 on Linux may be a crash. The cause is not known
   yet. On linux-arm64 the test suite runs its debuggees with tiered compilation off.
   ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44))
