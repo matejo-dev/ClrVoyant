@@ -44,7 +44,9 @@ public static class DebugInstructions
            detaches from one you attached to (the process keeps running).
         7. The debuggee's stdout/stderr and exit code: get_output() returns the captured
            tail; the exit code is also in the result of continue/step when the process
-           exits, and in debug_status. Read these first when debugging a crash.
+           exits, and in debug_status. Read these first when debugging a crash. On Linux an
+           exit code of 1 may also be a crash: the debugger reports a process killed by a
+           signal (SIGSEGV, SIGKILL, ...) as 1.
 
         MULTI-SESSION: every session-scoped tool takes an optional sessionId; omit it to
         target the active (most-recently-stopped) session. When several processes run
