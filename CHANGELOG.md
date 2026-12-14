@@ -10,6 +10,8 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Breaking
 
 - **A `frameId` or `variablesReference` from an earlier stop is an error result.** It used
@@ -221,7 +223,8 @@ project version or the release workflow fails.
 
 First release.
 
-[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.0...v0.2.1
