@@ -201,6 +201,28 @@ a reported event is consumed, so asking again does not return it again.
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. For plain inspection use `get_variables`, which runs no code you write (it does call property getters). See [security.md](security.md). |
 | `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception; `null` otherwise. The debugger reads `details` through the exception's `StackTrace` and `InnerException` getters, which run in the debuggee (a type can override `StackTrace`); not marked read-only for that reason. |
 
+### What `evaluate` accepts
+
+netcoredbg evaluates a subset of C#, the same with both bundled versions (3.1.3 on Linux,
+3.2.0 on Windows; measured, and pinned by `EvaluateErrorTests`):
+
+| Evaluates | Does not |
+|---|---|
+| names in scope (locals, parameters), member access, arithmetic, comparison and logical operators, string concatenation | casts, `new`, array creation, lambdas, assignment, `++`/`--`, `typeof`, `default`, `nameof`, `is`, `as`, `?:`, string interpolation, `await`, `checked` |
+| calls to non-generic methods whose arguments match: `n.ToString()`, `System.Math.Max(n, 3)` | generic methods; members of a literal (`"abc".Length`) |
+| types named with their namespace: `System.Int32.MaxValue`, `System.Math.PI` | `using` directives and keywords: `Math.Max`, `int.MaxValue` |
+
+An exception thrown by the code an expression runs is not an error: it comes back as the
+result, with the exception's type as `type`. A rejected expression is an error result that
+says why. netcoredbg's own sentence is kept when it gives one ("The name 'x' does not exist in
+the current context"). A syntax kind the evaluator lacks is named (`CastExpression`). Where it
+gives only a code, the measured cause is given instead:
+
+| netcoredbg | Cause |
+|---|---|
+| `error: 0x80070057` | no method matches a call: wrong name, or wrong number or types of arguments; also `nameof(...)` |
+| `error: 0x80004005` | a call it cannot resolve: the name before the method is not a local, a parameter or a type named with its namespace, or the method is generic |
+
 ## Async and Tasks (ClrMD, target stopped)
 
 Read from the target's heap at the current stop. Addresses are valid for that stop

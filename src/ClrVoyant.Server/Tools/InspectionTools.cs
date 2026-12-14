@@ -47,7 +47,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).GetVariablesAsync(variablesReference, offset, max, cancellationToken);
 
     [McpServerTool(Name = "evaluate", Title = "Evaluate an expression in the debuggee", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Evaluate an expression in the context of a stack frame. ⚠️ DANGEROUS: evaluating an expression EXECUTES CODE in the debuggee (property getters, method calls) and can mutate state or cause side effects. For plain inspection use get_variables, which runs no code you write (it does call property getters to show their values).")]
+    [Description("Evaluate an expression in the context of a stack frame. ⚠️ DANGEROUS: evaluating an expression EXECUTES CODE in the debuggee (property getters, method calls) and can mutate state or cause side effects. For plain inspection use get_variables, which runs no code you write (it does call property getters to show their values). netcoredbg evaluates a subset of C#: names, member access, operators, and calls to non-generic methods, with types named with their namespace (System.Math.Max); no casts, new, lambdas or assignment. A rejected expression returns an error that says why.")]
     public static Task<EvaluateResult> Evaluate(
         SessionManager sessions,
         [Description("The expression to evaluate.")] string expression,

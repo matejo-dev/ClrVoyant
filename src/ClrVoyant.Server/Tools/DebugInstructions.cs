@@ -71,6 +71,9 @@ public static class DebugInstructions
           sessionId to pass, or that the target must be stopped): read it, then fix the call.
         - Breakpoints and locals need a PDB next to the .dll; Debug is the safest
           build, but an optimized (Release) build with a PDB also works.
+        - evaluate understands a subset of C#: names, member access, operators, and calls to
+          non-generic methods, with types named with their namespace (System.Math.Max, not
+          Math.Max). No casts, new, lambdas or assignment; its error says what was rejected.
         - Code runs in the target when you read: get_variables and get_exception_info call
           property getters to show their values (a getter can create a field lazily, count,
           log); evaluate runs whatever you write. A value that changed between two reads

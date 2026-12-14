@@ -62,6 +62,15 @@ project version or the release workflow fails.
   reported its type as if something would run. They now omit `continuation` on a completed
   Task, as `get_async_graph` already reported it as `completed`.
   ([#23](https://github.com/matejo-dev/ClrVoyant/issues/23))
+
+- **A rejected `evaluate` says why.** netcoredbg often answers a bare HRESULT (`error: 0x80070057`,
+  `error: 0x80004005`) that says neither what was rejected nor what to try. The error now gives
+  the cause measured for each code: no method matches a call (wrong name, argument count or
+  types; also `nameof`), or a call it cannot resolve (a type without its namespace, an unknown
+  name, a generic method). A syntax kind the evaluator lacks is named with what it does accept,
+  and the tool description, the playbook and `docs/tools.md` say which subset of C# it evaluates
+  (GitHub issue #28).
+
 - **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
   object's properties, netcoredbg calls their getters in the debuggee, and a getter can
   change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
