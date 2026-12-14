@@ -62,7 +62,9 @@ public static class DebugInstructions
         - Big results are paged: list_tasks, get_async_graph, get_variables and list_methods
           return { items, total, truncated, nextOffset } with at most 'max' items. When
           truncated is true, call again with offset=nextOffset for the next page; narrow
-          with filters (list_tasks status, list_methods typeFilter/methodFilter) first.
+          with filters (list_tasks and get_async_graph status, list_methods
+          typeFilter/methodFilter) first. For a hang, status='WaitingForActivation' keeps the
+          pending Tasks and leaves out the completed ones a heap is full of.
           nextOffset is absent on the last page; total is absent for get_variables when
           the debugger answers (it does not report one), present when read from the heap.
         - A failed call returns an error result whose text says what to do (for example which

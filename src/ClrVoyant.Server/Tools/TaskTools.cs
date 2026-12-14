@@ -43,16 +43,17 @@ public static class TaskTools
     }
 
     [McpServerTool(Name = "get_async_graph", Title = "Get the async await/continuation graph", ReadOnly = true, OpenWorld = false)]
-    [Description("Reconstruct the async await/continuation graph of a stopped target: every async state machine, and every other Task that something async waits on, with the Tasks it is awaiting and the Task it continues into. When 'awaiting' is empty, 'awaitingEmptyReason' says why: notSuspended (running, not started or finished), awaiterHoldsNoTask (with awaiterType and awaitedObjectType, e.g. a ValueTask from a channel), notAStateMachine, or unknown (could not be read). When 'continuationAddress' is absent, 'noContinuationReason' says why: none, notATask (with continuationType, e.g. a thread blocked in Wait), several, completed, or unknown. These are observations at one stop, not verdicts: nothing here says a wait is stuck. Use addresses to correlate with list_tasks/get_task. Returns a page { items, total, truncated, nextOffset }: at most 'max' nodes; when truncated, repeat with offset=nextOffset." + TaskReferenceNote)]
+    [Description("Reconstruct the async await/continuation graph of a stopped target: every async state machine, and every other Task that something async waits on, with the Tasks it is awaiting and the Task it continues into. When 'awaiting' is empty, 'awaitingEmptyReason' says why: notSuspended (running, not started or finished), awaiterHoldsNoTask (with awaiterType and awaitedObjectType, e.g. a ValueTask from a channel), notAStateMachine, or unknown (could not be read). When 'continuationAddress' is absent, 'noContinuationReason' says why: none, notATask (with continuationType, e.g. a thread blocked in Wait), several, completed, or unknown. These are observations at one stop, not verdicts: nothing here says a wait is stuck. Use addresses to correlate with list_tasks/get_task. Optionally filter by status, as list_tasks does: 'WaitingForActivation' leaves out the completed Tasks a busy heap is full of. Returns a page { items, total, truncated, nextOffset }: at most 'max' nodes (total counts every match); when truncated, repeat with offset=nextOffset, or narrow with 'status'." + TaskReferenceNote)]
     public static Task<Page<AsyncNode>> GetAsyncGraph(
         SessionManager sessions,
         TaskInspector inspector,
+        [Description("Optional status filter, case-insensitive (e.g. 'WaitingForActivation').")] string? status = null,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
         [Description("Maximum number of nodes to return in this page (1-1000).")] int max = Paging.DefaultMax,
         [Description("Number of nodes to skip (use the previous page's nextOffset).")] int offset = 0,
         CancellationToken cancellationToken = default)
         => OnStoppedTarget(sessions, sessionId, null, cancellationToken,
-            at => WithReferences(inspector.BuildAsyncGraph(at.Pid, at.StopId, offset, max, cancellationToken), at, WithReference));
+            at => WithReferences(inspector.BuildAsyncGraph(at.Pid, at.StopId, status, offset, max, cancellationToken), at, WithReference));
 
     [McpServerTool(Name = "get_async_callstack", Title = "Get the logical async call stack", ReadOnly = true, OpenWorld = false)]
     [Description("Follow continuation links from a starting Task address (from list_tasks) to produce the logical async call stack — the chain of async methods that resume one after another. Nodes are as in get_async_graph; the last one has 'chainEnd', why the walk stopped there: one of the noContinuationReason values, or alreadyVisited when the next Task is already in the chain (a loop of continuations, which is not by itself a deadlock). An address that is not a Task gives an empty array. An address names a Task only at the stop it was read at: pass that stop's 'stopId' so a stale address is refused instead of read." + TaskReferenceNote)]

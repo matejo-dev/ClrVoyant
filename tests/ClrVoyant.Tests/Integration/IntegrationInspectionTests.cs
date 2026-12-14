@@ -110,6 +110,17 @@ public class IntegrationInspectionTests : IClassFixture<DebugSessionFixture>
         var graphSecond = await TaskTools.GetAsyncGraph(_fx.Mgr, _fx.Inspector, max: 1, offset: 1);
         Assert.Equal(graph.Items[1].Address, graphSecond.Items.Single().Address);
 
+        // The graph filters by status like list_tasks: the matching nodes, in the same order, with
+        // the total counting the matches only. Every node of the sample's graph is pending (its
+        // faulted Task is not in the graph: no state machine, nothing continues from it), so a
+        // status no node has gives an empty page.
+        var pending = await TaskTools.GetAsyncGraph(_fx.Mgr, _fx.Inspector, status: "waitingforactivation", max: 1000);
+        Assert.Equal(graph.Items.Where(n => n.Status == "WaitingForActivation").Select(n => n.Address), pending.Items.Select(n => n.Address));
+        Assert.Equal(pending.Items.Count, pending.Total);
+        var faulted = await TaskTools.GetAsyncGraph(_fx.Mgr, _fx.Inspector, status: "Faulted");
+        Assert.Empty(faulted.Items);
+        Assert.Equal(0, faulted.Total);
+
         // A heap walk that is cancelled ends as a cancellation.
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
