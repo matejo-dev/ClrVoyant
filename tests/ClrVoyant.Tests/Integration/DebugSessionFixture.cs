@@ -8,7 +8,9 @@ namespace ClrVoyant.Tests.Integration;
 /// <summary>
 /// Launches SampleApp under a real netcoredbg-backed engine and stops it at the
 /// BREAKPOINT-TARGET line. Shared (IClassFixture) across read-only inspection
-/// tests so we pay the launch cost once.
+/// tests so we pay the launch cost once. The sample runs from the launch until the breakpoint
+/// binds, so the stop is in whichever loop iteration runs then: values that depend on the
+/// iteration (n, squared) are not known to the tests.
 /// </summary>
 public sealed class DebugSessionFixture : IAsyncLifetime
 {

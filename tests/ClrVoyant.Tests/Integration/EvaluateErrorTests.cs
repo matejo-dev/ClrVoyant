@@ -45,10 +45,12 @@ public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSes
         Assert.DoesNotContain("DAP 'evaluate' failed", ex.Message);
     }
 
+    // The fixture stops at whichever loop iteration runs when the breakpoint binds, so n is not known
+    // here: the expected results hold for any n (squared is n * n at the stop).
     [Theory]
-    [InlineData("System.Math.Max(n, 3)", "3")]
+    [InlineData("System.Math.Max(squared - n * n, 3)", "3")]
     [InlineData("System.Int32.MaxValue", "2147483647")]
-    [InlineData("n.Equals(squared)", "true")]
+    [InlineData("squared.Equals(n * n)", "true")]
     [InlineData("System.Math.Sqrt(4.0)", "2")]
     [InlineData("System.Array.Empty<int>()", "{int[0]}")] // a generic method, its type argument written
     public async Task What_the_guidance_says_is_supported_evaluates(string expression, string result)
