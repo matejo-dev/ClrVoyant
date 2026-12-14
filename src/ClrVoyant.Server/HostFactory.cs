@@ -5,9 +5,13 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using ModelContextProtocol.AspNetCore;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 
 namespace ClrVoyant.Server;
 
@@ -46,6 +50,15 @@ public static class HostFactory
         builder.Services
             .AddClrVoyantMcpServer()
             .WithStdioServerTransport();
+        // The SDK's stdio transport reads stdin with ReadAsync on a console stream, which holds a
+        // thread-pool worker for the server's whole life (#54). Keep the single-session host it
+        // registered, and swap only its transport for the same stream transport over a stdin read on
+        // a dedicated thread. Created on first use, like the SDK's, so building a host opens nothing.
+        builder.Services.Replace(ServiceDescriptor.Singleton<ITransport>(sp => new StreamServerTransport(
+            ThreadedReadStream.Over(Console.OpenStandardInput(), "MCP stdin reader"),
+            new BufferedStream(Console.OpenStandardOutput()),
+            sp.GetRequiredService<IOptions<McpServerOptions>>().Value.ServerInfo?.Name,
+            sp.GetService<ILoggerFactory>())));
 
         return builder.Build();
     }

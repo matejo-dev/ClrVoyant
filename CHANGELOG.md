@@ -21,6 +21,12 @@ project version or the release workflow fails.
   streams are now read on threads of their own. A timeout error now also says when netcoredbg
   last sent something, and what. ([#45](https://github.com/matejo-dev/ClrVoyant/issues/45))
 
+- **The stdio server no longer keeps a .NET thread-pool thread busy for its whole life.** The MCP
+  SDK's stdio transport waited for the client's next message in a way that blocked one pool
+  thread, on Windows and on Linux, while the server was idle. That thread is no longer taken from
+  the server's work (tool calls, timers, debugger events): stdin is now read on a thread of its
+  own. ([#54](https://github.com/matejo-dev/ClrVoyant/issues/54))
+
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
   and on Linux a crash reads as exit code 1.** A runtime bug sometimes kills a .NET 9 or 10
   debuggee in its first second with a SIGSEGV on its finalizer thread: on arm64, the
