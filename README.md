@@ -274,7 +274,7 @@ gets them from ClrMD. The price is focus: .NET only, headless.
   in its first second, the runtime crashes (SIGSEGV) on the program's finalizer thread, and
   the program is reported as exited with code 1. It is a bug in the .NET runtime: on arm64,
   its support for debuggers reads memory it may not access when it follows that thread's
-  first call ([dotnet/runtime#RTNUM](https://github.com/dotnet/runtime/issues/RTNUM)). That code runs only while a debugger is attached, whichever debugger
+  first call ([dotnet/runtime#139287](https://github.com/dotnet/runtime/issues/139287)). That code runs only while a debugger is attached, whichever debugger
   it is; ClrVoyant cannot avoid it. It was seen with .NET 9 and 10. In our tests
   `DOTNET_TieredCompilation=0` or `DOTNET_TC_QuickJitForLoops=0` (pass it in
   `debug_launch`'s `env`) made it rarer (no crash in 200 and in 300 launches) without

@@ -19,7 +19,7 @@ static class ChildProcessEnvironment
         // On linux-arm64 a debuggee launched under a debugger sometimes crashes at startup: a
         // SIGSEGV on its finalizer thread, reported by netcoredbg as exit code 1. It is a runtime
         // bug: when a debugger is attached, the runtime reads memory it may not access while it
-        // follows that thread's first call (https://github.com/dotnet/runtime/issues/RTNUM, and
+        // follows that thread's first call (https://github.com/dotnet/runtime/issues/139287, and
         // https://github.com/matejo-dev/ClrVoyant/issues/44). With DOTNET_TieredCompilation=0 it
         // did not happen in 200 launches, against 6 in 200 with it on: the setting changes the
         // odds, it does not remove the cause.

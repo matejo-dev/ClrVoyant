@@ -129,7 +129,7 @@ and `windows-latest`:
 - on linux-arm64, runs every debuggee with `DOTNET_TieredCompilation=0`: the test assembly
   sets it at startup for the processes it starts (`ChildProcessEnvironment`). A runtime bug
   on that platform sometimes crashes a debuggee at startup when a debugger is attached
-  ([dotnet/runtime#RTNUM](https://github.com/dotnet/runtime/issues/RTNUM), [#44](https://github.com/matejo-dev/ClrVoyant/issues/44)), and with tiered
+  ([dotnet/runtime#139287](https://github.com/dotnet/runtime/issues/139287), [#44](https://github.com/matejo-dev/ClrVoyant/issues/44)), and with tiered
   compilation off it was much rarer in our tests; the setting lowers the odds, it does not
   remove the cause. The arm64 leg therefore does not run debuggees the way users run them by
   default, and rarely if ever sees that crash;
