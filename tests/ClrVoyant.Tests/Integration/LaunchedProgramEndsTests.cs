@@ -76,7 +76,8 @@ public class LaunchedProgramEndsTests
     }
 
     // netcoredbg gives a program's runtime a fixed 5 s to reach it, then abandons the launch without
-    // ending the program, and waits for a disconnect (measured with 3.2.0 on Windows and Linux).
+    // ending the program, and waits for a disconnect (measured with the pinned builds: 3.2.0-1092
+    // on Windows, 3.1.3-1062 on Linux).
     // The program is held before its runtime starts, as on a slow cold start:
     // - Linux: the dotnet host is told to write its trace to a FIFO nobody reads, and blocks opening
     //   it before it loads the runtime (measured: still blocked after 6 s, libcoreclr not loaded).
@@ -160,8 +161,10 @@ public class LaunchedProgramEndsTests
         finally { await CleanupAsync(mgr, program); }
     }
 
-    [UnixFact("On Windows the program ends within a second of netcoredbg's detach, before this server ends anything: #62.")]
-    public async Task A_launched_program_the_session_was_told_to_leave_running_stays_running()
+    // Leaving a program running is offered only for one the session attached to (#62): a launched
+    // one ends on every OS, and the answer says it was ended although it was asked not to be.
+    [Fact]
+    public async Task A_launched_program_the_session_was_told_to_leave_running_is_ended_and_the_answer_says_so()
     {
         var mgr = NewManager();
         Process? program = null;
@@ -172,11 +175,11 @@ public class LaunchedProgramEndsTests
                 env: new Dictionary<string, string> { ["SAMPLE_QUIET"] = "1" });
             program = Process.GetProcessById(info.Pid);
 
-            await LifecycleTools.DebugStop(mgr, terminate: false);
-            await mgr.DisposeAsync();
-            await Task.Delay(2000);
+            string answer = await LifecycleTools.DebugStop(mgr, terminate: false);
 
-            Assert.False(program.HasExited, "debug_stop with terminate=false ended the launched program");
+            Assert.StartsWith("stopped. ", answer);
+            Assert.Contains("ended although terminate was false", answer);
+            Assert.True(ServerKilledTests.Ends(program, out string seen), $"the launched program outlived its session ({seen})");
         }
         finally { await CleanupAsync(mgr, program); }
     }

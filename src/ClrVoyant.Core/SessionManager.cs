@@ -152,10 +152,17 @@ public sealed class SessionManager : IAsyncDisposable
     /// owns it (<see cref="Session.OwnsDebuggee"/>: launched, or the host behind
     /// debug_test, or an auto-attached child of such a session); a process the session
     /// merely attached to is detached and left running. <paramref name="terminate"/>
-    /// overrides that either way. The session is removed first and always disposed, even
-    /// if ending the engine fails. If the active session ends, the only remaining one
+    /// overrides that either way, except that a launched program is always ended: leaving
+    /// one running is not offered (#62). Its console goes through netcoredbg, so it would
+    /// outlive the session writing to nothing, and on Windows netcoredbg ends it on detach
+    /// anyway. It is ended exactly as with terminate=true, so it ends the same way on every
+    /// OS. The session is removed first and always disposed,
+    /// even if ending the engine fails. If the active session ends, the only remaining one
     /// becomes active; with several left none is, so tools must be told which.</summary>
-    public async Task StopAsync(string? sessionId, bool? terminate = null, CancellationToken ct = default)
+    /// <returns>A note for the caller when the session did not do what was asked (a
+    /// launched program was ended although <paramref name="terminate"/> was false);
+    /// otherwise null.</returns>
+    public async Task<string?> StopAsync(string? sessionId, bool? terminate = null, CancellationToken ct = default)
     {
         var s = Resolve(sessionId);
         if (!_sessions.TryRemove(s.Id, out _))
@@ -165,8 +172,16 @@ public sealed class SessionManager : IAsyncDisposable
             var remaining = _sessions.Keys.ToList();
             _activeId = remaining.Count == 1 ? remaining[0] : null;
         }
-        await EndAsync(s, terminate ?? s.OwnsDebuggee, ct);
+        bool launched = s.LaunchInfo is not null;
+        await EndAsync(s, launched || (terminate ?? s.OwnsDebuggee), ct);
+        return launched && terminate == false ? LaunchedProgramEndedNote : null;
     }
+
+    const string LaunchedProgramEndedNote =
+        "The debuggee was started by debug_launch, so it was ended although terminate was false: " +
+        "only a process the session attached to (debug_attach) can be left running. A launched program's " +
+        "console goes through the debugger, which ends with the session. To keep a program running after " +
+        "debugging, start it yourself and use debug_attach.";
 
     /// <summary>Wait for the next stop, exit or lost connection of any session, or return
     /// null on timeout. Events that no longer describe their session (it resumed, stopped
