@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.IO.Pipelines;
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
 using ClrVoyant.Core;
+using ClrVoyant.Server;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -57,14 +57,15 @@ static class ChildPipes
 /// An MCP server started over stdio, as the SDK's <see cref="StdioClientTransport"/> would start it,
 /// but with its stdout and stderr read on dedicated threads. The SDK's transport reads stdout with
 /// <c>ReadLineAsync</c> and stderr with <c>BeginErrorReadLine</c>, which on Windows holds two pool
-/// workers for the server's whole life (read in the SDK's 2.4.1 sources; see #55).
+/// workers for the server's whole life (read in the SDK's 2.4.1 sources; see #55). Its stdout is read
+/// with the server's own <see cref="ThreadedReadStream"/>.
 /// </summary>
 sealed class StdioServer : IAsyncDisposable
 {
     static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     const int StderrTailLines = 50;
 
-    readonly Pipe _stdout = new();
+    readonly Stream _stdout;
     readonly ConcurrentQueue<string> _stderrTail = new();
     readonly Task _stdoutPump;
     readonly Task _stderrDrain;
@@ -86,7 +87,7 @@ sealed class StdioServer : IAsyncDisposable
         foreach (var (k, v) in environment ?? new Dictionary<string, string?>()) psi.Environment[k] = v;
         Process = Process.Start(psi)!;
 
-        _stdoutPump = ReaderThread.Start("MCP server stdout reader", PumpStdout);
+        _stdout = ThreadedReadStream.Over(Process.StandardOutput.BaseStream, "MCP server stdout reader", out _stdoutPump);
         _stderrDrain = ReaderThread.Start("MCP server stderr reader", () =>
         {
             while (Process.StandardError.ReadLine() is { } line)
@@ -97,30 +98,10 @@ sealed class StdioServer : IAsyncDisposable
         });
     }
 
-    // Copies the server's stdout into a Pipe, whose reading side the client awaits without holding
-    // a thread. Flushing blocks this thread, not a pool worker, when the client falls behind.
-    void PumpStdout()
-    {
-        var writer = _stdout.Writer;
-        var source = Process.StandardOutput.BaseStream;
-        try
-        {
-            while (true)
-            {
-                int n = source.Read(writer.GetMemory(4096).Span);
-                if (n == 0) break;
-                writer.Advance(n);
-                if (writer.FlushAsync().AsTask().GetAwaiter().GetResult().IsCompleted) break;
-            }
-            writer.Complete();
-        }
-        catch (Exception e) { writer.Complete(e); }
-    }
-
     /// <summary>Connect an MCP client. A failed handshake says what the server wrote to stderr.</summary>
     public async Task<McpClient> ConnectAsync(CancellationToken ct)
     {
-        var transport = new StreamClientTransport(Process.StandardInput.BaseStream, _stdout.Reader.AsStream());
+        var transport = new StreamClientTransport(Process.StandardInput.BaseStream, _stdout);
         try { return await McpClient.CreateAsync(transport, cancellationToken: ct); }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
