@@ -48,6 +48,11 @@ public static class DebugInstructions
         GOTCHAS
         - Introspection (threads/callstack/variables/tasks) requires the target STOPPED.
         - continue/step already block until the next stop; don't poll.
+        - Every stop has a stopId (in 'stop', and on every Task and async node). Cite it to say
+          which stop an observation comes from. frameId, variablesReference and Task addresses
+          are valid at their stop only: after continue/step, get them again. A stale frameId or
+          variablesReference is refused; for an address, pass its stopId to get_task /
+          get_async_callstack so a stale one is refused too.
         - Big results are paged: list_tasks, get_async_graph, get_variables and list_methods
           return { items, total, truncated, nextOffset } with at most 'max' items. When
           truncated is true, call again with offset=nextOffset for the next page; narrow

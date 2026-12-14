@@ -16,7 +16,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).GetThreadsAsync(cancellationToken);
 
     [McpServerTool(Name = "get_callstack", Title = "Get a thread's call stack", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the call stack of a thread in a stopped target (async-aware). Use the returned frameId for get_scopes/evaluate.")]
+    [Description("Get the call stack of a thread in a stopped target (async-aware). Use the returned frameId for get_scopes/evaluate, at this stop only: after a continue or step, call get_callstack again.")]
     public static Task<IReadOnlyList<StackFrame>> GetCallstack(
         SessionManager sessions,
         [Description("Thread id; omit for the last stopped thread.")] int? threadId = null,

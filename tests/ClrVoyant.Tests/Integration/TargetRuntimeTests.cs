@@ -64,6 +64,7 @@ public sealed class TargetRuntimeTests
             Assert.Equal(tasks.Count, tasksPage.Total);
             Assert.Contains(tasks, t => t.Status == "WaitingForActivation");
             Assert.Contains(tasks, t => t.AsyncMethod is "AwaitForever" or "Main");
+            Assert.All(tasks, t => Assert.Equal(stop.Stop!.StopId, t.StopId)); // read at this stop, and saying so
 
             var waitingPage = await TaskTools.ListTasks(mgr, inspector, status: "waitingforactivation");
             var waiting = waitingPage.Items;
@@ -79,6 +80,7 @@ public sealed class TargetRuntimeTests
             // Async graph: an awaiting edge exists and the async call stack follows continuations.
             var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;
             Assert.NotEmpty(graph);
+            Assert.All(graph, n => Assert.Equal(stop.Stop!.StopId, n.StopId));
             Assert.Contains(graph, n => n.Awaiting.Count > 0);
 
             var withCont = graph.FirstOrDefault(n => n.ContinuationAddress is not null) ?? graph[0];

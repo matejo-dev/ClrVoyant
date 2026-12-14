@@ -28,17 +28,18 @@ public static class TaskTools
             (pid, stopId) => inspector.EnumerateTasks(pid, stopId, status, offset, max, cancellationToken));
 
     [McpServerTool(Name = "get_task", Title = "Inspect one Task", ReadOnly = true, OpenWorld = false)]
-    [Description("Inspect a single Task by its heap address (as returned by list_tasks, e.g. '0x1c3...'). Returns null if not a Task.")]
+    [Description("Inspect a single Task by its heap address (as returned by list_tasks, e.g. '0x1c3...'). Returns null if not a Task. An address names a Task only at the stop it was read at: pass that stop's 'stopId' so a stale address is refused instead of read.")]
     public static Task<TaskInfo?> GetTask(
         SessionManager sessions,
         TaskInspector inspector,
         [Description("Heap address, hex (0x...) or decimal.")] string address,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
+        [Description(StopIdParameter)] long? stopId = null,
         CancellationToken cancellationToken = default)
     {
         ulong addr = ParseAddress(address);
-        return OnStoppedTarget(sessions, sessionId, cancellationToken,
-            (pid, stopId) => inspector.GetTask(pid, stopId, addr, cancellationToken));
+        return OnStoppedTarget(sessions, sessionId, stopId, cancellationToken,
+            (pid, current) => inspector.GetTask(pid, current, addr, cancellationToken));
     }
 
     [McpServerTool(Name = "get_async_graph", Title = "Get the async await/continuation graph", ReadOnly = true, OpenWorld = false)]
@@ -54,28 +55,40 @@ public static class TaskTools
             (pid, stopId) => inspector.BuildAsyncGraph(pid, stopId, offset, max, cancellationToken));
 
     [McpServerTool(Name = "get_async_callstack", Title = "Get the logical async call stack", ReadOnly = true, OpenWorld = false)]
-    [Description("Follow continuation links from a starting Task address (from list_tasks) to produce the logical async call stack — the chain of async methods that resume one after another.")]
+    [Description("Follow continuation links from a starting Task address (from list_tasks) to produce the logical async call stack — the chain of async methods that resume one after another. An address names a Task only at the stop it was read at: pass that stop's 'stopId' so a stale address is refused instead of read.")]
     public static Task<IReadOnlyList<AsyncNode>> GetAsyncCallstack(
         SessionManager sessions,
         TaskInspector inspector,
         [Description("Starting Task heap address (hex 0x... or decimal).")] string address,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
+        [Description(StopIdParameter)] long? stopId = null,
         CancellationToken cancellationToken = default)
     {
         ulong addr = ParseAddress(address);
-        return OnStoppedTarget(sessions, sessionId, cancellationToken,
-            (pid, stopId) => inspector.FollowContinuations(pid, stopId, addr, cancellationToken));
+        return OnStoppedTarget(sessions, sessionId, stopId, cancellationToken,
+            (pid, current) => inspector.FollowContinuations(pid, current, addr, cancellationToken));
     }
 
+    const string StopIdParameter =
+        "The 'stopId' the address was read at (every Task and node carries one). When given and not the session's current stop, the call fails instead of reading whatever is at that address now. Omit to read the current stop.";
+
     // The heap belongs to one stop of one process: capture (pid, stopId) while the session is
-    // verified stopped, then do the (slow, blocking) heap read on the thread pool.
+    // verified stopped, then do the (slow, blocking) heap read on the thread pool. A caller that
+    // names the stop its address comes from is refused when that is not the current one.
     static Task<T> OnStoppedTarget<T>(
         SessionManager sessions, string? sessionId, CancellationToken ct, Func<int, long, T> read)
+        => OnStoppedTarget(sessions, sessionId, expectedStopId: null, ct, read);
+
+    static Task<T> OnStoppedTarget<T>(
+        SessionManager sessions, string? sessionId, long? expectedStopId, CancellationToken ct, Func<int, long, T> read)
     {
         var s = sessions.Resolve(sessionId);
         s.EnsureStopped();
         int pid = s.Pid;
         long stopId = s.StopId;
+        if (expectedStopId is long expected && expected != stopId)
+            throw new InvalidOperationException(
+                $"Stop {expected} is not the current stop of session '{s.Id}' (that is stop {stopId}): a heap address names a Task only at the stop it was read at. Call list_tasks or get_async_graph again.");
         return Task.Run(() => read(pid, stopId), ct);
     }
 

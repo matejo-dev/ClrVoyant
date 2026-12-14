@@ -10,12 +10,17 @@ public enum SessionState
     Faulted,
 }
 
-/// <summary>Where execution is currently stopped (breakpoint, step, exception).</summary>
+/// <summary>Where execution is currently stopped (breakpoint, step, exception).
+/// <paramref name="StopId"/> names this stop: the session assigns it when the stop happens
+/// (an engine reports a location without one). It is unique within the server process,
+/// across sessions and restarts, so a value from another session or an earlier run can never
+/// be mistaken for the current stop.</summary>
 public sealed record StopLocation(
     string? File,
     int? Line,
     string? Reason,
-    int? ThreadId);
+    int? ThreadId,
+    long? StopId = null);
 
 /// <summary>Parameters to launch a debuggee. <paramref name="Env"/> is added to (and
 /// overrides entries of) the environment the debuggee inherits from the server.</summary>
@@ -27,8 +32,9 @@ public sealed record LaunchRequest(
     IReadOnlyDictionary<string, string>? Env = null);
 
 /// <summary>Public, serializable view of a session for tool responses.
-/// <paramref name="ExitCode"/> is set once the debuggee has exited and the debugger
-/// reported its exit code.</summary>
+/// <paramref name="Stop"/> is present only while the session is stopped: it is the current
+/// stop, never an earlier one. <paramref name="ExitCode"/> is set once the debuggee has
+/// exited and the debugger reported its exit code.</summary>
 public sealed record SessionInfo(
     string SessionId,
     int Pid,

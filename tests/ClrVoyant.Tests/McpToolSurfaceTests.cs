@@ -204,11 +204,14 @@ public class McpToolSurfaceTests
                 var stop = Json(await Call(run, "continue", ("timeoutMs", 5000)));
                 Assert.Equal("breakpoint", stop.GetProperty("stop").GetProperty("reason").GetString());
                 Assert.Equal(42, stop.GetProperty("stop").GetProperty("line").GetInt32()); // enriched from the top frame
+                long stopId = stop.GetProperty("stop").GetProperty("stopId").GetInt64();
+                var status = Json(await Call(run, "debug_status"));
+                Assert.Equal(stopId, status.GetProperty("stop").GetProperty("stopId").GetInt64()); // the same stop, by name
 
                 var frames = Json(await Call(run, "get_callstack", ("levels", 5)));
                 Assert.Equal("Enriched.cs", frames[0].GetProperty("file").GetString());
 
-                var scopes = Json(await Call(run, "get_scopes", ("frameId", 0)));
+                var scopes = Json(await Call(run, "get_scopes", ("frameId", frames[0].GetProperty("id").GetInt32())));
                 int reference = scopes[0].GetProperty("variablesReference").GetInt32();
                 var vars = Json(await Call(run, "get_variables", ("variablesReference", reference)));
                 Assert.Equal("x", vars.GetProperty("items")[0].GetProperty("name").GetString());
@@ -296,14 +299,17 @@ public class McpToolSurfaceTests
             var engine = engines.Engines[0];
             for (int i = 1; i < 5; i++) engine.Variables.Add(new Variable($"v{i}", "0", "int", 0)); // 5 children
             engine.RaiseStopped(new StopLocation("F.cs", 1, "breakpoint", 1));
+            var frames = Json(await Call(run, "get_callstack"));
+            var scopes = Json(await Call(run, "get_scopes", ("frameId", frames[0].GetProperty("id").GetInt32())));
+            int locals = scopes[0].GetProperty("variablesReference").GetInt32();
 
-            var first = Json(await Call(run, "get_variables", ("variablesReference", 100), ("max", 2)));
+            var first = Json(await Call(run, "get_variables", ("variablesReference", locals), ("max", 2)));
             Assert.Equal(["x", "v1"], first.GetProperty("items").EnumerateArray().Select(v => v.GetProperty("name").GetString()));
             Assert.True(first.GetProperty("truncated").GetBoolean());
             Assert.Equal(2, first.GetProperty("nextOffset").GetInt32());
             Assert.False(first.TryGetProperty("total", out _)); // unknown (the debugger does not say), so omitted: nulls are not serialised
 
-            var rest = Json(await Call(run, "get_variables", ("variablesReference", 100), ("max", 10), ("offset", 2)));
+            var rest = Json(await Call(run, "get_variables", ("variablesReference", locals), ("max", 10), ("offset", 2)));
             Assert.Equal(["v2", "v3", "v4"], rest.GetProperty("items").EnumerateArray().Select(v => v.GetProperty("name").GetString()));
             Assert.False(rest.GetProperty("truncated").GetBoolean());
             Assert.False(rest.TryGetProperty("nextOffset", out _)); // nothing follows
@@ -405,6 +411,30 @@ public class McpToolSurfaceTests
                 var result = await Call(run, tool, ("address", "not-an-address"));
                 Assert.True(result.IsError);
                 Assert.Contains("'not-an-address' is not a heap address", Text(result));
+            }
+        });
+    }
+
+    [Fact]
+    public async Task A_task_address_named_with_an_earlier_stop_is_refused_before_the_heap_is_read()
+    {
+        var engines = new FakeEngineFactory();
+        await McpInMemory.RunRealAsync(engines, async run =>
+        {
+            await Call(run, "debug_launch", ("program", "app.dll"));
+            engines.Engines[0].RaiseStopped(new StopLocation("F.cs", 1, "breakpoint", 1));
+            long earlier = Json(await Call(run, "debug_status")).GetProperty("stop").GetProperty("stopId").GetInt64();
+            engines.Engines[0].RaiseStopped(new StopLocation("F.cs", 1, "breakpoint", 1));
+            long current = Json(await Call(run, "debug_status")).GetProperty("stop").GetProperty("stopId").GetInt64();
+
+            foreach (string tool in new[] { "get_task", "get_async_callstack" })
+            {
+                // The fake engine's pid has no heap to read: an error about the stop proves nothing was read.
+                var result = await Call(run, tool, ("address", "0x1"), ("stopId", earlier));
+                Assert.True(result.IsError);
+                Assert.Equal(
+                    $"Stop {earlier} is not the current stop of session 's1' (that is stop {current}): a heap address names a Task only at the stop it was read at. Call list_tasks or get_async_graph again.",
+                    Text(result));
             }
         });
     }

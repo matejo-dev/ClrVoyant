@@ -90,7 +90,8 @@ public class SessionEventTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Session.ContinueAsync(null, Long));
         rig.Fake.RaiseStopped(Loc1);
 
-        Assert.Equal(Loc1, Assert.Single(rig.Spontaneous).stop.Stop);
+        // The session names the stop; the location is the engine's.
+        Assert.Equal(Loc1 with { StopId = rig.Session.StopId }, Assert.Single(rig.Spontaneous).stop.Stop);
     }
 
     [Fact]
@@ -241,6 +242,6 @@ public class SessionEventTests
         gate.SetResult();
         await enriching.WaitAsync(Long);
 
-        Assert.Equal(Loc2, rig.Session.LastStop);
+        Assert.Equal(Loc2 with { StopId = rig.Session.StopId }, rig.Session.LastStop);
     }
 }

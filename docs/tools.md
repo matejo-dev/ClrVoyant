@@ -18,6 +18,18 @@ instructions in the `initialize` handshake.
 - **Introspection tools** need the target to be **stopped** and fail immediately
   otherwise (or, for a session whose debugger connection was lost, with a message
   saying so).
+- **Stops are named.** Every stop has a `stopId`, in its `stop` object and on every
+  Task and async node read from its heap. It changes on every stop and on
+  `restart_debugging`, and is unique within the server process: a `stopId` from another
+  session or from an earlier run never equals the current one. Cite it to say which
+  stop an observation comes from.
+- **Per-stop numbers are valid at their stop only.** A `frameId`, a `variablesReference`
+  and a heap address mean something only at the stop that returned them. The server
+  enforces it for the first two: a `frameId` or `variablesReference` from an earlier
+  stop, an earlier run or another session is an error result, never a read of something
+  else. (netcoredbg restarts its own `variablesReference` numbering on every stop, so
+  the server hands out numbers of its own.) A heap address cannot be checked that way:
+  pass the `stopId` it was read at to `get_task` / `get_async_callstack`.
 - **Results** are JSON text. Property names are camelCase, enums are words
   (`"Stopped"`, not a number), and `null` properties are omitted. A few tools return a
   plain string. No tool advertises an output schema.
@@ -88,8 +100,9 @@ See [ADR-0013](adr/0013-bounded-paged-tool-results.md).
 
 `SessionInfo` is `{ sessionId, pid, state, stop?, exitCode? }`. `state` is one of
 `Starting`, `Running`, `Stopped`, `Exited`, `Faulted`. `stop` is
-`{ file?, line?, reason?, threadId? }` and is present while stopped. `exitCode` is
-present once the debuggee has exited and the debugger reported it.
+`{ file?, line?, reason?, threadId?, stopId }` and is present only while stopped: once
+the target resumes, exits or restarts it is absent, so an earlier stop never looks
+current. `exitCode` is present once the debuggee has exited and the debugger reported it.
 
 ### Ownership: what `debug_stop` ends
 
@@ -150,7 +163,7 @@ breakpoints, and stay stable across `restart_debugging`.
 
 | `state` | Meaning |
 |---|---|
-| `Stopped` | `stop` holds file, line, reason and thread id. |
+| `Stopped` | `stop` holds file, line, reason, thread id and `stopId`. |
 | `Running` | The timeout passed; the target keeps running. A timeout is a result, not an error. |
 | `Exited` | The process ended; `exitCode` when the debugger reported one. |
 | `Faulted` | The debugger connection was lost (adapter died). `message` says so; the target's state is unknown. End the session with `debug_stop` and start a new one. |
@@ -182,7 +195,7 @@ a reported event is consumed, so asking again does not return it again.
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
 | `get_threads` `RO` | `sessionId?` | Array of `{ id, name }`. |
-| `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; use `id` as `frameId`. |
+| `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; use `id` as `frameId`, at this stop only. |
 | `get_scopes` `RO` | `frameId`, `sessionId?` | Array of `{ name, variablesReference }`. |
 | `get_variables` `RO` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ name, value, type, variablesReference }`; walk `variablesReference` to expand nested objects. The page is requested from the debugger itself, so a huge collection costs one bounded request; `total` is absent. |
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. Prefer `get_variables` for plain inspection. See [security.md](security.md). |
@@ -191,16 +204,17 @@ a reported event is consumed, so asking again does not return it again.
 ## Async and Tasks (ClrMD, target stopped)
 
 Read from the target's heap at the current stop. Addresses are valid for that stop
-only; the heap is read once per stop and shared by these tools. The walks run off the
-request thread and stop when the call is cancelled. A process without a .NET runtime
-fails with an actionable message.
+only, and every Task and node says which stop that is (`stopId`); the heap is read once
+per stop and shared by these tools. The walks run off the request thread and stop when
+the call is cancelled. A process without a .NET runtime fails with an actionable
+message.
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation? }`. `total` counts every match of the filter. |
-| `get_task` `RO` | `address` (hex `0x...` or decimal), `sessionId?` | One task as above, or `null` if the address is not a Task. A malformed address is an error result. |
-| `get_async_graph` `RO` | `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress? }`: for each async Task, the Tasks it is parked on and the Task it continues into. |
-| `get_async_callstack` `RO` | `address`, `sessionId?` | Array of the same nodes: the continuation chain starting at the given Task. Not paged. |
+| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation?, stopId }`. `total` counts every match of the filter. |
+| `get_task` `RO` | `address` (hex `0x...` or decimal), `sessionId?`, `stopId?` | One task as above, or `null` if the address is not a Task. A malformed address is an error result. With `stopId`, a stop that is not the current one is an error result and nothing is read; without it, the address is read at the current stop. |
+| `get_async_graph` `RO` | `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId }`: for each async Task, the Tasks it is parked on and the Task it continues into. |
+| `get_async_callstack` `RO` | `address`, `sessionId?`, `stopId?` | Array of the same nodes: the continuation chain starting at the given Task. Not paged. `stopId` as for `get_task`. |
 
 ## Typical loop
 
