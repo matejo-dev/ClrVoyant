@@ -127,10 +127,12 @@ and `windows-latest`:
   an artefact (14 days). **There is no coverage threshold:** coverage is published, not
   enforced;
 - on linux-arm64, runs every debuggee with `DOTNET_TieredCompilation=0`: the test assembly
-  sets it at startup for the processes it starts (`ChildProcessEnvironment`), because with
-  tiered compilation on a debuggee sometimes crashes at startup under netcoredbg on that
-  platform ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)). The arm64 leg therefore
-  does not run debuggees the way users run them by default, and does not see that crash;
+  sets it at startup for the processes it starts (`ChildProcessEnvironment`). A runtime bug
+  on that platform sometimes crashes a debuggee at startup when a debugger is attached
+  ([dotnet/runtime#RTNUM](https://github.com/dotnet/runtime/issues/RTNUM), [#44](https://github.com/matejo-dev/ClrVoyant/issues/44)), and with tiered
+  compilation off it was much rarer in our tests; the setting lowers the odds, it does not
+  remove the cause. The arm64 leg therefore does not run debuggees the way users run them by
+  default, and rarely if ever sees that crash;
 - on the Linux legs, starts the bundled engine (`netcoredbg --version`) in containers of
   the oldest supported bases: the runtime image named in `deploy/Dockerfile` and Ubuntu
   22.04.

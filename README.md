@@ -271,12 +271,15 @@ gets them from ClrMD. The price is focus: .NET only, headless.
 - `pause` is best-effort: netcoredbg cannot always break into a freely running process,
   and it needs a thread known from an earlier stop.
 - **linux-arm64: a launched program can crash at startup under the debugger.** Sometimes,
-  in its first second, a crash (SIGSEGV) in a runtime thread, which looks like a stack
-  overflow, kills it, and it is reported as exited with code 1. It was seen with .NET 9
-  and 10. With `DOTNET_TieredCompilation=0` (pass it in `debug_launch`'s `env`) it did not
-  happen in 200 test launches, at the cost of a slower startup and no tiered or PGO
-  optimization in the debuggee. The cause is in the
-  runtime or netcoredbg, not yet known
+  in its first second, the runtime crashes (SIGSEGV) on the program's finalizer thread, and
+  the program is reported as exited with code 1. It is a bug in the .NET runtime: on arm64,
+  its support for debuggers reads memory it may not access when it follows that thread's
+  first call ([dotnet/runtime#RTNUM](https://github.com/dotnet/runtime/issues/RTNUM)). That code runs only while a debugger is attached, whichever debugger
+  it is; ClrVoyant cannot avoid it. It was seen with .NET 9 and 10. In our tests
+  `DOTNET_TieredCompilation=0` or `DOTNET_TC_QuickJitForLoops=0` (pass it in
+  `debug_launch`'s `env`) made it rarer (no crash in 200 and in 300 launches) without
+  removing the cause; tiered compilation off also means a slower startup and no tiered or
+  PGO optimization in the debuggee
   ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)).
 - **On Linux, exit code 1 may be a crash.** netcoredbg reports a process killed by a signal
   as exit code 1; read `get_output`, and do not take a 1 as the program's own exit code.
