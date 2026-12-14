@@ -28,7 +28,10 @@ public sealed class DapEngine : IDebugEngine
     // The program this engine launched (never one it attached to): set when netcoredbg reports
     // it, with its start time, so a recycled pid is never mistaken for it. See EndLaunchedProgram.
     bool _launching;
-    (int Pid, DateTime StartTime)? _program;
+    // Written on the DAP reader thread and read at dispose: a reference in a volatile field, so a
+    // dispose that races the launch reads either nothing or the whole identity.
+    volatile LaunchedProgram? _program;
+    sealed record LaunchedProgram(int Pid, DateTime StartTime);
     // Set when the session's end chose to leave a launched program running (debug_stop terminate=false).
     volatile bool _keepProgram;
 
@@ -528,6 +531,7 @@ public sealed class DapEngine : IDebugEngine
     public ValueTask DisposeAsync()
     {
         _ending = true;
+        if (_keepProgram) _client.KillAdapterSparingDescendants();
         _client.Dispose();
         if (!_keepProgram) EndLaunchedProgram();
         return ValueTask.CompletedTask;
@@ -535,14 +539,14 @@ public sealed class DapEngine : IDebugEngine
 
     // A process netcoredbg reported as the program it launched, if it is one: it exists, and it
     // started after netcoredbg did. Null for a client with no netcoredbg process of its own.
-    (int, DateTime)? IdentifyLaunchedProgram(int pid)
+    LaunchedProgram? IdentifyLaunchedProgram(int pid)
     {
         if (_client.AdapterStartTime is not { } adapterStart) return null;
         try
         {
             using var p = System.Diagnostics.Process.GetProcessById(pid);
             var start = p.StartTime;
-            return start >= adapterStart ? (pid, start) : null;
+            return start >= adapterStart ? new LaunchedProgram(pid, start) : null;
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; } // already gone
     }

@@ -31,9 +31,11 @@ project version or the release workflow fails.
   netcoredbg gave up on a launch (its runtime did not reach the debugger within 5 s), the program
   it had started kept running: the error said to call `debug_launch` again, and that left two
   copies. On Linux the same happened when netcoredbg died during a session: `debug_stop` did not
-  end the program either. Both now end it. `debug_stop` with `terminate: false` still leaves it
-  running (on Linux; on Windows the program ends anyway, for a reason outside this server,
-  [#62](https://github.com/matejo-dev/ClrVoyant/issues/62)).
+  end the program either. Both now end it. `debug_stop` with `terminate: false` now reliably leaves
+  it running on Linux: netcoredbg is often still alive when it has detached, and ending the session
+  then killed netcoredbg's whole process tree, the program included (seen 1 time in 8). On Windows
+  the program ends anyway, for a reason outside this server
+  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62)).
   ([#60](https://github.com/matejo-dev/ClrVoyant/issues/60))
 
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
