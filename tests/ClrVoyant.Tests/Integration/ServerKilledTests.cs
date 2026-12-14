@@ -23,7 +23,7 @@ public class ServerKilledTests
     /// <summary>The engine the server just started: the netcoredbg that lives in the server's own build
     /// output (not the one the other tests use), and its parent, the server. Both exist as soon as a
     /// session has been started, and there is exactly one of each because tests run one at a time.</summary>
-    static (Process engine, Process server, ProcessEntry engineEntry) FindEngineAndServer()
+    internal static (Process engine, Process server, ProcessEntry engineEntry) FindEngineAndServer()
     {
         string serverDir = Path.GetDirectoryName(TestPaths.ServerDll)!;
         var table = ProcessLister.Enumerate(includeCommandLine: true).ToList();
@@ -62,7 +62,7 @@ public class ServerKilledTests
     /// zombie from a live process. A zombie runs nothing and holds no port or file, which is what this
     /// test is about, so it counts as ended. <paramref name="seen"/> says what /proc showed last, so a
     /// failure tells a live orphan from anything else.</summary>
-    static bool Ends(Process p, out string seen)
+    internal static bool Ends(Process p, out string seen)
     {
         var bound = Stopwatch.StartNew();
         while (true)
