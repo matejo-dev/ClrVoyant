@@ -472,65 +472,130 @@ public class DapEngineTests : IDisposable
         Assert.EndsWith("0x80070057", ex.Message);
     }
 
-    // ---- pause needs a thread; the engine finds one ----
+    // ---- pause needs a live thread; the engine checks it against the debugger's list (GitHub issue #21) ----
 
-    [Fact]
-    public async Task Pause_of_a_named_thread_sends_that_thread()
+    // The adapter lists these threads, refuses pause with `pauseRefusal` (null: accepts it), and
+    // accepts everything else.
+    void ScriptThreads(int[] live, string? pauseRefusal = null, bool threadsRefused = false)
     {
-        await LaunchedAsync();
-
-        await _engine.PauseAsync(9).WaitAsync(Bound);
-
-        Assert.Equal(9, _adapter.Find("pause")!.Value.GetProperty("arguments").GetProperty("threadId").GetInt32());
-        Assert.Null(_adapter.Find("threads")); // no need to ask
-    }
-
-    [Fact]
-    public async Task Pause_without_a_known_thread_asks_the_adapter_for_one()
-    {
-        await LaunchedAsync();
-        _adapter.Script((req, a) =>
-        {
-            if (req.GetProperty("command").GetString() == "threads")
-                a.Respond(req, new { threads = new[] { new { id = 4, name = "main" }, new { id = 5, name = "worker" } } });
-            else a.Respond(req);
-        });
-
-        await _engine.PauseAsync(null).WaitAsync(Bound);
-
-        Assert.Equal(4, _adapter.Find("pause")!.Value.GetProperty("arguments").GetProperty("threadId").GetInt32());
-    }
-
-    [Fact]
-    public async Task Pause_prefers_the_thread_of_the_last_stop_over_asking()
-    {
-        await LaunchedAsync();
-        _adapter.Event("stopped", new { reason = "breakpoint", threadId = 3 });
-        await SyncAsync();
-
-        await _engine.PauseAsync(null).WaitAsync(Bound);
-
-        Assert.Equal(3, _adapter.Find("pause")!.Value.GetProperty("arguments").GetProperty("threadId").GetInt32());
-        Assert.Null(_adapter.Find("threads"));
-    }
-
-    [Fact]
-    public async Task Pause_of_a_target_whose_threads_cannot_be_listed_reports_the_adapters_own_refusal()
-    {
-        await LaunchedAsync();
         _adapter.Script((req, a) =>
         {
             switch (req.GetProperty("command").GetString())
             {
-                case "threads": a.Reject(req, "running"); break;
-                case "pause": a.Reject(req, "Invalid threadId"); break;
+                case "threads" when threadsRefused: a.Reject(req, "threads unavailable"); break;
+                case "threads": a.Respond(req, new { threads = live.Select(id => new { id, name = $"t{id}" }).ToArray() }); break;
+                case "pause" when pauseRefusal is not null: a.Reject(req, pauseRefusal); break;
                 default: a.Respond(req); break;
             }
         });
+    }
 
-        var ex = await Assert.ThrowsAsync<DapException>(() => _engine.PauseAsync(null).WaitAsync(Bound));
+    int PausedThread() => _adapter.Find("pause")!.Value.GetProperty("arguments").GetProperty("threadId").GetInt32();
 
-        Assert.Contains("Invalid threadId", ex.Message); // the pause error, not the swallowed threads one
+    async Task StoppedOnThreadAsync(int threadId)
+    {
+        _adapter.Event("stopped", new { reason = "breakpoint", threadId });
+        await SyncAsync();
+    }
+
+    [Fact]
+    public async Task Pause_of_a_named_live_thread_sends_that_thread()
+    {
+        await LaunchedAsync();
+        ScriptThreads([4, 9]);
+
+        await _engine.PauseAsync(9).WaitAsync(Bound);
+
+        Assert.Equal(9, PausedThread());
+    }
+
+    [Fact]
+    public async Task Pause_of_a_named_thread_that_is_gone_is_refused_before_anything_is_sent()
+    {
+        await LaunchedAsync();
+        ScriptThreads([4, 5]);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PauseAsync(9).WaitAsync(Bound));
+
+        Assert.Equal("Thread 9 is not a thread of the target now (it may have exited since it was seen); nothing was paused. " +
+            "Omit threadId to pause on a live thread (the whole process stops either way), or pass one of: 4, 5.", ex.Message);
+        Assert.Null(_adapter.Find("pause")); // netcoredbg would stop the process, resume it and answer a bare E_FAIL
+    }
+
+    [Fact]
+    public async Task Pause_without_a_thread_uses_the_thread_of_the_last_stop_while_it_is_alive()
+    {
+        await LaunchedAsync();
+        await StoppedOnThreadAsync(5);
+        ScriptThreads([4, 5]);
+
+        await _engine.PauseAsync(null).WaitAsync(Bound);
+
+        Assert.Equal(5, PausedThread());
+    }
+
+    [Fact]
+    public async Task Pause_without_a_thread_after_the_thread_of_the_last_stop_exited_uses_a_live_one()
+    {
+        await LaunchedAsync();
+        await StoppedOnThreadAsync(3); // a thread-pool thread that has retired since
+        ScriptThreads([4, 5]);
+
+        await _engine.PauseAsync(null).WaitAsync(Bound);
+
+        Assert.Equal(4, PausedThread());
+    }
+
+    [Fact]
+    public async Task Pause_before_any_stop_uses_the_first_live_thread()
+    {
+        await LaunchedAsync();
+        ScriptThreads([4, 5]);
+
+        await _engine.PauseAsync(null).WaitAsync(Bound);
+
+        Assert.Equal(4, PausedThread());
+    }
+
+    [Fact]
+    public async Task Pause_of_a_target_with_no_thread_listed_says_so_and_sends_nothing()
+    {
+        await LaunchedAsync();
+        ScriptThreads([]);
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PauseAsync(null).WaitAsync(Bound));
+        Assert.Contains("lists no thread", ex.Message);
+        Assert.Contains("debug_status", ex.Message);
+
+        ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PauseAsync(7).WaitAsync(Bound));
+        Assert.Contains("Thread 7 is not a thread of the target now", ex.Message);
+        Assert.Null(_adapter.Find("pause"));
+    }
+
+    [Fact]
+    public async Task A_refused_pause_says_what_happened_and_what_to_try()
+    {
+        await LaunchedAsync();
+        ScriptThreads([4], pauseRefusal: "Failed command 'pause' : 0x80004005");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.PauseAsync(null).WaitAsync(Bound));
+
+        Assert.Equal("The debugger refused to pause on thread 4 (DAP 'pause' failed: Failed command 'pause' : 0x80004005); the target was not paused. " +
+            "netcoredbg answers this way when that thread has just exited or when it cannot stop the process. " +
+            "Call pause again without threadId; if it keeps failing, set a breakpoint in code the target runs and use wait_for_any_stop.", ex.Message);
+        Assert.IsType<DapException>(ex.InnerException);
+    }
+
+    [Fact]
+    public async Task Pause_when_threads_cannot_be_listed_falls_back_to_the_thread_seen_last()
+    {
+        await LaunchedAsync();
+        await StoppedOnThreadAsync(3);
+        ScriptThreads([], threadsRefused: true);
+
+        await _engine.PauseAsync(null).WaitAsync(Bound);
+
+        Assert.Equal(3, PausedThread());
     }
 
     // Completes after the engine's own subscriber has seen the connection close (it subscribed first).

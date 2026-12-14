@@ -163,6 +163,53 @@ public class IntegrationControlTests
     }
 
     [Fact]
+    public async Task Pause_after_the_thread_of_the_last_stop_has_exited_pauses_on_a_live_thread()
+    {
+        // GitHub issue #21: the last stop was on a thread that has ended since. netcoredbg refuses a
+        // pause naming a thread it no longer lists (a bare 0x80004005), so the server must not use
+        // the thread it remembers, and must explain a thread id the caller kept.
+        var mgr = NewManager();
+        try
+        {
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDll, stopAtEntry: true,
+                env: new() { ["SAMPLE_SHORT_LIVED_THREAD"] = "1" });
+            if (LifecycleTools.DebugStatus(mgr).State != SessionState.Stopped)
+                await ExecutionTools.WaitForAnyStop(mgr, 10000);
+            await BreakpointTools.SetFunctionBreakpoint(mgr, "ShortLivedThread.Work");
+
+            var atWork = await ExecutionTools.Continue(mgr, null, 20000);
+            Assert.Equal(SessionState.Stopped, atWork.State);
+            int gone = atWork.Stop!.ThreadId!.Value;
+            await BreakpointTools.ClearAllBreakpoints(mgr);
+
+            // Run until the main thread has joined the short-lived one: the thread has ended.
+            var resumed = await ExecutionTools.Continue(mgr, null, 300);
+            Assert.True(resumed.State == SessionState.Running, $"expected to keep running, got {resumed.State}");
+            await WaitForOutputAsync(mgr, "short-lived thread exited", TimeSpan.FromSeconds(20));
+
+            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => ExecutionTools.Pause(mgr, gone));
+            Assert.StartsWith($"Thread {gone} is not a thread of the target now", ex.Message);
+
+            await ExecutionTools.Pause(mgr);
+            var stop = Assert.IsType<SessionStop>(await ExecutionTools.WaitForAnyStop(mgr, 10000));
+            Assert.Equal(SessionState.Stopped, stop.State);
+            Assert.NotEqual(gone, stop.Stop!.ThreadId);
+            Assert.DoesNotContain(await InspectionTools.GetThreads(mgr), t => t.Id == gone);
+        }
+        finally { await Cleanup(mgr); }
+    }
+
+    static async Task WaitForOutputAsync(SessionManager mgr, string text, TimeSpan bound)
+    {
+        var deadline = DateTime.UtcNow + bound;
+        while (!LifecycleTools.GetOutput(mgr).Text.Contains(text, StringComparison.Ordinal))
+        {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"'{text}' did not appear in the debuggee's output within {bound}.");
+            await Task.Delay(50);
+        }
+    }
+
+    [Fact]
     public async Task Attach_to_an_external_process()
     {
         var psi = new ProcessStartInfo("dotnet", $"\"{TestPaths.SampleAppDll}\"")

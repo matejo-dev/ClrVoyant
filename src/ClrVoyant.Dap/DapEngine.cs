@@ -379,25 +379,48 @@ public sealed class DapEngine : IDebugEngine
         }
     }
 
+    /// <summary>
+    /// Pause the whole process. netcoredbg stops every thread whatever thread it is given, but it
+    /// needs one that is a live thread of the target, to report the stop on: for any other id it
+    /// stops the process, finds no such thread, resumes it and answers a bare E_FAIL, "0x80004005"
+    /// (read in netcoredbg 3.1.3 and 3.2.0, CallbacksQueue::Pause). A thread seen at an earlier stop
+    /// may be gone since (an idle thread-pool thread retires), so the thread is checked against the
+    /// list netcoredbg holds now, which it also gives while the target runs: the thread of the last
+    /// stop if it is still there, else the first one listed.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The thread asked for is not a thread of the
+    /// target now, the debugger lists none, or it refused the pause. The message says what to try.</exception>
     public async Task PauseAsync(int? threadId, CancellationToken ct = default)
     {
-        // netcoredbg's pause requires a valid threadId. When the target is running
-        // we have none cached, so discover one first.
-        int tid = threadId ?? _lastThreadId;
-        if (tid == 0)
-        {
-            try
-            {
-                var threads = await GetThreadsAsync(ct);
-                if (threads.Count > 0) tid = threads[0].Id;
-            }
-            catch (Exception) when (!ct.IsCancellationRequested) { /* threads may not be enumerable while running */ }
-        }
+        IReadOnlyList<ThreadInfo>? live = null;
+        try { live = await GetThreadsAsync(ct); }
+        catch (DapException) { /* not listed: fall back to the thread we were given or saw last */ }
 
-        // netcoredbg requires a threadId. If we still have none (it does not
-        // enumerate threads of a freely-running process), this will fail with a
-        // clear error — pause works once a thread is known from a prior stop.
-        await _client.RequestAsync("pause", new { threadId = tid }, ct);
+        int tid;
+        if (live is null)
+            tid = threadId ?? _lastThreadId;
+        else if (threadId is int asked)
+        {
+            if (!live.Any(t => t.Id == asked))
+                throw new InvalidOperationException(live.Count == 0
+                    ? $"Thread {asked} is not a thread of the target now, and the debugger lists no thread at all; nothing was paused. Check debug_status: the process may be exiting."
+                    : $"Thread {asked} is not a thread of the target now (it may have exited since it was seen); nothing was paused. Omit threadId to pause on a live thread (the whole process stops either way), or pass one of: {string.Join(", ", live.Select(t => t.Id))}.");
+            tid = asked;
+        }
+        else if (live.Count == 0)
+            throw new InvalidOperationException(
+                "The debugger lists no thread in the target, so there is none to pause on; nothing was paused. Check debug_status: the process may be exiting.");
+        else
+            tid = live.Any(t => t.Id == _lastThreadId) ? _lastThreadId : live[0].Id;
+
+        try { await _client.RequestAsync("pause", new { threadId = tid }, ct); }
+        catch (DapException ex)
+        {
+            throw new InvalidOperationException(
+                $"The debugger refused to pause on thread {tid} ({ex.Message}); the target was not paused. " +
+                "netcoredbg answers this way when that thread has just exited or when it cannot stop the process. " +
+                "Call pause again without threadId; if it keeps failing, set a breakpoint in code the target runs and use wait_for_any_stop.", ex);
+        }
     }
 
     // --- Introspection ---
