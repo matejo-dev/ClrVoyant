@@ -24,7 +24,7 @@ static class DiagTraceHooks
     {
         if (DiagTrace.Dir is null) return;
         DiagTrace.Probe = Describe;
-        DiagTrace.Children = pid => ProcessLister.Enumerate().Where(p => p.ParentPid == pid).Select(p => p.Pid).ToArray();
+        DiagTrace.Children = pid => ChildrenOf(ProcessLister.Enumerate().ToArray(), pid).Select(p => p.Pid).ToArray();
         Directory.CreateDirectory(DiagTrace.Dir);
         File.AppendAllText(Path.Combine(DiagTrace.Dir, "tests.log"),
             $"{DateTime.UtcNow:HH:mm:ss.fff} host pid={Environment.ProcessId}\n");
@@ -102,7 +102,7 @@ static class DiagTraceHooks
     {
         var table = ProcessLister.Enumerate().ToArray();
         var sb = new StringBuilder();
-        var children = table.Where(p => p.ParentPid == netcoredbgPid).ToArray();
+        var children = ChildrenOf(table, netcoredbgPid);
         sb.Append(CultureInfo.InvariantCulture, $"children={children.Length}");
         foreach (var c in children)
         {
@@ -122,6 +122,14 @@ static class DiagTraceHooks
             || n.Contains("testhost", StringComparison.OrdinalIgnoreCase)));
         sb.Append(CultureInfo.InvariantCulture, $" machine: netcoredbg={ncdbg} dotnet-hosts={hosts}");
         return sb.ToString();
+    }
+
+    // Windows keeps a dead parent's pid as ParentPid, and recycles pids: a process is a child only
+    // if it was created no earlier than the parent (as ChildProcessWatcher checks).
+    static ProcessEntry[] ChildrenOf(ProcessEntry[] table, int pid)
+    {
+        long parentStart = table.FirstOrDefault(p => p.Pid == pid).StartStamp;
+        return table.Where(p => p.ParentPid == pid && parentStart > 0 && p.StartStamp >= parentStart).ToArray();
     }
 
     static string RuntimeLoaded(Process p)
