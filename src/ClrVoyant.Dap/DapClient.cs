@@ -437,6 +437,7 @@ public sealed class DapClient : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         Close(new IOException("DAP connection to netcoredbg closed: the client was disposed."));
         _trace?.Line("dispose", "client disposed");
+        try { if (_proc is not null && !_proc.HasExited) _trace?.BeforeKill(); } catch { /* diagnostic */ }
         _trace?.Dispose();
         _lifetime.Cancel();
 

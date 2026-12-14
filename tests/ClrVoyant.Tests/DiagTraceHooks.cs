@@ -24,6 +24,7 @@ static class DiagTraceHooks
     {
         if (DiagTrace.Dir is null) return;
         DiagTrace.Probe = Describe;
+        DiagTrace.Children = pid => ProcessLister.Enumerate().Where(p => p.ParentPid == pid).Select(p => p.Pid).ToArray();
         Directory.CreateDirectory(DiagTrace.Dir);
         File.AppendAllText(Path.Combine(DiagTrace.Dir, "tests.log"),
             $"{DateTime.UtcNow:HH:mm:ss.fff} host pid={Environment.ProcessId}\n");

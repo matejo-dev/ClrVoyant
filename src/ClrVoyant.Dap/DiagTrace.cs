@@ -18,6 +18,9 @@ internal sealed class DiagTrace : IDisposable
     /// netcoredbg and dotnet processes run). Takes netcoredbg's pid.</summary>
     internal static Func<int, string>? Probe;
 
+    /// <summary>Set by the tests: the pids of the children of a process (netcoredbg's pid).</summary>
+    internal static Func<int, int[]>? Children;
+
     /// <summary>Set by the tests: the test that is running, written in every trace's first line.</summary>
     internal static volatile string? CurrentTest;
 
@@ -29,11 +32,13 @@ internal sealed class DiagTrace : IDisposable
     readonly object _gate = new();
     int _disposed;
     int _sampling;
+    readonly string _name;
 
     DiagTrace(Process proc, string file, Func<(int, string?, long)> pending)
     {
         _proc = proc;
         _pending = pending;
+        _name = Path.GetFileName(file);
         _w = new StreamWriter(file, append: false, new UTF8Encoding(false)) { AutoFlush = true };
         Line("start", $"netcoredbg pid={proc.Id} test={CurrentTest ?? "?"} cpus={Environment.ProcessorCount}");
         _timer = new Timer(_ => Sample(), null, 1000, 1000);
@@ -100,6 +105,47 @@ internal sealed class DiagTrace : IDisposable
         catch { /* best effort */ }
         finally { Volatile.Write(ref _sampling, 0); }
     }
+
+    /// <summary>
+    /// Called just before the client kills netcoredbg's tree: records netcoredbg's children and then
+    /// checks, 0.5, 2 and 5 s after, whether each still exists, in afterkill.log. Shows whether a
+    /// debuggee outlives the end of a failed launch.
+    /// </summary>
+    internal void BeforeKill()
+    {
+        int[] kids;
+        try { kids = Children?.Invoke(_proc.Id) ?? []; }
+        catch (Exception e) { Line("kill", $"children unknown: {e.Message}"); return; }
+        Line("kill", $"killing netcoredbg tree; children=[{string.Join(',', kids)}]");
+        if (kids.Length == 0 || Dir is null) return;
+        string trace = _name;
+        long t0 = ElapsedMs;
+        _ = Task.Run(async () =>
+        {
+            foreach (int delay in new[] { 500, 2000, 5000 })
+            {
+                await Task.Delay(delay == 500 ? 500 : delay == 2000 ? 1500 : 3000).ConfigureAwait(false);
+                var sb = new StringBuilder();
+                foreach (int pid in kids)
+                {
+                    string state;
+                    try { using var p = Process.GetProcessById(pid); state = p.HasExited ? "exited" : $"ALIVE cpu={(long)p.TotalProcessorTime.TotalMilliseconds}ms"; }
+                    catch (ArgumentException) { state = "gone"; }
+                    catch (Exception e) { state = "?" + e.GetType().Name; }
+                    sb.Append(CultureInfo.InvariantCulture, $" {pid}={state}");
+                }
+                try
+                {
+                    lock (AfterKillGate)
+                        File.AppendAllText(Path.Combine(Dir, "afterkill.log"),
+                            $"{DateTime.UtcNow:HH:mm:ss.fff} {trace} +{delay}ms after kill:{sb}\n");
+                }
+                catch { /* best effort */ }
+            }
+        });
+    }
+
+    static readonly object AfterKillGate = new();
 
     public void Dispose()
     {
