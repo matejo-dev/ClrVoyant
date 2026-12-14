@@ -7,7 +7,7 @@ namespace ClrVoyant.Tests.Integration;
 /// of it (GitHub issue #28). The causes given for the bare HRESULTs were measured, not documented:
 /// these cases pin them, so a netcoredbg update that answers differently fails here and the
 /// sentences in <c>EvaluateErrors</c> (and docs/tools.md) must change with it. At the stop, the
-/// locals in scope are <c>n</c> and <c>squared</c>.
+/// locals in scope are <c>n</c> and <c>squared</c> (ints) and <c>probe</c> (a class instance).
 /// </summary>
 [Trait("Category", "Integration")]
 public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSessionFixture>
@@ -18,6 +18,10 @@ public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSes
     [InlineData("System.Math.Max(n)", "no method matches a call")]
     [InlineData("System.Math.Max(\"a\", 1)", "no method matches a call")]
     [InlineData("nameof(n)", "no method matches a call")]
+    // ... and an argument not exactly of the parameter's type: netcoredbg converts none, not int to
+    // double, not a class instance to object (the case RuntimeHelpers.GetHashCode(this) hits).
+    [InlineData("System.Math.Sqrt(n)", "no method matches a call")]
+    [InlineData("System.Object.ReferenceEquals(probe, probe)", "no method matches a call")]
     // error: 0x80004005 - a type without its namespace, an unknown name before the call, a generic method.
     [InlineData("Math.Max(n, 3)", "for a call it cannot resolve")]
     [InlineData("NoType.Method()", "for a call it cannot resolve")]
@@ -41,6 +45,7 @@ public class EvaluateErrorTests(DebugSessionFixture fx) : IClassFixture<DebugSes
     [InlineData("System.Math.Max(n, 3)", "3")]
     [InlineData("System.Int32.MaxValue", "2147483647")]
     [InlineData("n.Equals(squared)", "true")]
+    [InlineData("System.Math.Sqrt(4.0)", "2")]
     public async Task What_the_guidance_says_is_supported_evaluates(string expression, string result)
         => Assert.Equal(result, (await InspectionTools.Evaluate(fx.Mgr, expression)).Result);
 

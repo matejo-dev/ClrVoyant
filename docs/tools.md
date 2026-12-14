@@ -209,7 +209,7 @@ netcoredbg evaluates a subset of C#, the same with both bundled versions (3.1.3 
 | Evaluates | Does not |
 |---|---|
 | names in scope (locals, parameters), member access, arithmetic, comparison and logical operators, string concatenation | casts, `new`, array creation, lambdas, assignment, `++`/`--`, `typeof`, `default`, `nameof`, `is`, `as`, `?:`, string interpolation, `await`, `checked` |
-| calls to non-generic methods whose arguments match: `n.ToString()`, `System.Math.Max(n, 3)` | generic methods; members of a literal (`"abc".Length`) |
+| calls to non-generic methods whose arguments have exactly the parameters' types: `n.ToString()`, `System.Math.Max(n, 3)`, `System.Math.Sqrt(4.0)` | any conversion of an argument: `System.Math.Sqrt(n)` with an `int` `n`, `System.Object.ReferenceEquals(a, b)` or `RuntimeHelpers.GetHashCode(this)` with a class instance (no conversion to `object`); generic methods; members of a literal (`"abc".Length`) |
 | types named with their namespace: `System.Int32.MaxValue`, `System.Math.PI` | `using` directives and keywords: `Math.Max`, `int.MaxValue` |
 
 An exception thrown by the code an expression runs is not an error: it comes back as the
@@ -220,7 +220,7 @@ gives only a code, the measured cause is given instead:
 
 | netcoredbg | Cause |
 |---|---|
-| `error: 0x80070057` | no method matches a call: wrong name, or wrong number or types of arguments; also `nameof(...)` |
+| `error: 0x80070057` | no method matches a call: wrong name or number of arguments, or an argument whose type is not exactly the parameter's (netcoredbg converts none, not even to `object`); also `nameof(...)` |
 | `error: 0x80004005` | a call it cannot resolve: the name before the method is not a local, a parameter or a type named with its namespace, or the method is generic |
 
 ## Async and Tasks (ClrMD, target stopped)

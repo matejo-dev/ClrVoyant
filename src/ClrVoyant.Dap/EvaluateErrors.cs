@@ -16,7 +16,8 @@ public static partial class EvaluateErrors
     /// <summary>What netcoredbg's evaluator accepts, measured with both bundled versions.</summary>
     public const string Supported =
         "netcoredbg evaluates a subset of C#: names in scope, member access, arithmetic, comparison and logical operators, " +
-        "string concatenation, and calls to non-generic methods whose arguments match. Types are named with their namespace " +
+        "string concatenation, and calls to non-generic methods whose arguments have exactly the parameters' types (it converts " +
+        "none: not int to long or double, not a value to object). Types are named with their namespace " +
         "(System.Math.Max, System.Int32.MaxValue): using directives and keywords such as int do not apply. It does not support " +
         "casts, new, array creation, lambdas, assignment, ++ and --, typeof, default, nameof, is, as, ?:, string interpolation, " +
         "await or checked.";
@@ -36,8 +37,10 @@ public static partial class EvaluateErrors
             {
                 "0x80070057" =>
                     "netcoredbg could not evaluate the expression (error: 0x80070057, with no reason). It answers this when no method " +
-                    "matches a call in the expression: check the method's name and the number and types of its arguments. " +
-                    "nameof(...) is read as such a call and is not supported.",
+                    "matches a call in the expression: check the method's name and the number of its arguments, and that each " +
+                    "argument has exactly the parameter's type. It converts none, not int to long or double, not a value or this " +
+                    "to object (so RuntimeHelpers.GetHashCode(this) fails), and casts are not supported either. nameof(...) is " +
+                    "read as such a call and is not supported.",
                 "0x80004005" =>
                     "netcoredbg could not evaluate the expression (error: 0x80004005, with no reason). It answers this for a call it " +
                     "cannot resolve: the name before the method is not a local, a parameter or a type named with its namespace " +

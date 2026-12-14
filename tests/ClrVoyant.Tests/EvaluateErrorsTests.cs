@@ -11,6 +11,8 @@ public class EvaluateErrorsTests
     {
         string text = EvaluateErrors.Describe("error: 0x80070057");
         Assert.StartsWith("netcoredbg could not evaluate the expression (error: 0x80070057, with no reason). It answers this when no method matches a call", text);
+        Assert.Contains("exactly the parameter's type", text);
+        Assert.Contains("RuntimeHelpers.GetHashCode(this)", text);
         Assert.Contains("nameof", text);
     }
 
