@@ -57,6 +57,9 @@ public sealed class DapClient : IDisposable
     int _seq;
     int _started;
     int _disposed;
+    // DIAGNOSTIC ONLY (not for merge): see DiagTrace.
+    DiagTrace? _trace;
+    readonly ConcurrentDictionary<int, (string Command, long SentMs)> _diagPending = new();
 
     public event Action<JsonElement>? Stopped;        // body of a 'stopped' event
     public event Action<JsonElement>? ExitedEvent;    // body of an 'exited' event ({ exitCode })
@@ -96,10 +99,28 @@ public sealed class DapClient : IDisposable
     /// <summary>Spawn netcoredbg and connect to its stdio. The process starts here.</summary>
     public DapClient(string netcoredbgPath) : this(Spawn(netcoredbgPath)) { }
 
-    DapClient(Process proc) : this(proc.StandardOutput.BaseStream, proc.StandardInput.BaseStream, proc.StandardError.BaseStream)
-        => _proc = proc;
+    DapClient((Process Proc, string? Logs) spawned)
+        : this(spawned.Proc.StandardOutput.BaseStream, spawned.Proc.StandardInput.BaseStream, spawned.Proc.StandardError.BaseStream)
+    {
+        _proc = spawned.Proc;
+        _trace = DiagTrace.TryStart(_proc, DiagPendingState);
+        if (spawned.Logs is not null) _trace?.Line("logs", spawned.Logs);
+    }
 
-    static Process Spawn(string netcoredbgPath)
+    (int, string?, long) DiagPendingState()
+    {
+        long now = _trace?.ElapsedMs ?? 0;
+        int count = 0; string? oldest = null; long oldestMs = 0;
+        foreach (var kv in _diagPending)
+        {
+            count++;
+            long waited = now - kv.Value.SentMs;
+            if (waited > oldestMs) { oldestMs = waited; oldest = $"{kv.Value.Command}#{kv.Key}"; }
+        }
+        return (count, oldest, oldestMs);
+    }
+
+    static (Process, string?) Spawn(string netcoredbgPath)
     {
         var proc = new Process
         {
@@ -111,8 +132,17 @@ public sealed class DapClient : IDisposable
                 UseShellExecute = false,
             }
         };
+        // DIAGNOSTIC ONLY (not for merge): netcoredbg's protocol log and its own log.
+        string? logs = null;
+        if (DiagTrace.Dir is { } logRoot)
+        {
+            Directory.CreateDirectory(logRoot);
+            var stem = Path.Combine(logRoot, $"{DateTime.UtcNow:HHmmss.fff}-{Guid.NewGuid().ToString("N")[..8]}");
+            proc.StartInfo.Arguments += $" --engineLogging={stem}-engine.log --log={stem}-internal.log";
+            logs = $"{stem}-engine.log {stem}-internal.log";
+        }
         proc.Start();
-        return proc;
+        return (proc, logs);
     }
 
     /// <summary>Begin reading from the adapter. Idempotent.</summary>
@@ -153,6 +183,7 @@ public sealed class DapClient : IDisposable
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         if (limit != Timeout.InfiniteTimeSpan) cts.CancelAfter(limit);
 
+        if (_trace is { } trace) { _diagPending[seq] = (command, trace.ElapsedMs); trace.Sent(frame); }
         Task write = WriteFrameAsync(frame);
         // If we stop waiting for the write, its eventual failure must not go unobserved.
         _ = write.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
@@ -190,6 +221,11 @@ public sealed class DapClient : IDisposable
         {
             _pending.TryRemove(seq, out _);
             throw;
+        }
+        finally
+        {
+            if (_diagPending.TryRemove(seq, out var d) && _trace is { } t)
+                t.Line("done", $"{command}#{seq} after {t.ElapsedMs - d.SentMs}ms");
         }
     }
 
@@ -241,6 +277,7 @@ public sealed class DapClient : IDisposable
                     await ConnectionLostAsync("the adapter closed its output stream", null).ConfigureAwait(false);
                     return;
                 }
+                _trace?.Received(frame);
                 ProcessFrame(frame);
             }
         }
@@ -347,7 +384,10 @@ public sealed class DapClient : IDisposable
             var buf = new char[1024];
             int n;
             while ((n = await reader.ReadAsync(buf.AsMemory()).ConfigureAwait(false)) > 0)
+            {
                 _diagnostics.Append(new string(buf, 0, n));
+                _trace?.Line("stderr", new string(buf, 0, n).TrimEnd());
+            }
         }
         catch { /* stream closed on dispose / process exit */ }
     }
@@ -379,6 +419,7 @@ public sealed class DapClient : IDisposable
         string tail = _diagnostics.GetTail(DiagnosticsCapacity).Trim();
         if (tail.Length > 0) sb.Append(" Adapter stderr / client notes (tail): ").Append(tail);
         var cause = new IOException(sb.ToString(), error);
+        _trace?.Line("closed", sb.ToString());
         if (Close(cause)) Isolate("connection-closed", () => ConnectionClosed?.Invoke(cause));
     }
 
@@ -395,6 +436,8 @@ public sealed class DapClient : IDisposable
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 1) return;
         Close(new IOException("DAP connection to netcoredbg closed: the client was disposed."));
+        _trace?.Line("dispose", "client disposed");
+        _trace?.Dispose();
         _lifetime.Cancel();
 
         // The process may exit between HasExited and Kill — that race is expected,
