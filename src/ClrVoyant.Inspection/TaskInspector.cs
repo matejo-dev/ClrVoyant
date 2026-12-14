@@ -140,6 +140,10 @@ public sealed class TaskInspector : IDisposable
         new(@"<(?<m>[A-Za-z0-9_]+)>\$", RegexOptions.Compiled),
     };
 
+    // An async lambda's state machine is named <LAMBDA>d, where LAMBDA (<Main>b__0_2, or
+    // <<Main>$>b__0_2 in top-level code) ends in b__ and digits.
+    static readonly Regex LambdaStateMachine = new(@">b__[0-9_]+>d(?!__)", RegexOptions.Compiled);
+
     /// <summary>One window of the managed <c>Task</c>s on the (stopped) target's heap, optionally
     /// only those whose status equals <paramref name="status"/> (case-insensitive). The heap is
     /// walked completely so the total is exact, but the status is read first and only the tasks
@@ -171,9 +175,10 @@ public sealed class TaskInspector : IDisposable
         return obj.Type is not null && IsTask(obj.Type) ? TryReadTask(obj, stopId) : null;
     });
 
-    /// <summary>One window of the async await/continuation graph: for each async-relevant
-    /// Task, what it awaits and what it continues into. The heap is walked completely so the
-    /// total is exact; only the nodes inside the window are kept.</summary>
+    /// <summary>One window of the async await/continuation graph: every async state machine, and
+    /// every other Task that continues into a Task or has several continuations, with what it
+    /// awaits and what it continues into. The heap is walked completely so the total is exact;
+    /// only the nodes inside the window are read in full.</summary>
     public Page<AsyncNode> BuildAsyncGraph(int pid, long stopId, int offset, int max, CancellationToken ct = default)
     {
         var nodes = new PageBuilder<AsyncNode>(offset, max);
@@ -187,144 +192,255 @@ public sealed class TaskInspector : IDisposable
                 try { flags = obj.ReadField<int>("m_stateFlags"); }
                 catch { continue; }
 
-                string type = obj.Type.Name ?? "?";
-                var awaiting = ReadAwaiting(obj);
-                ulong contAddr = ContinuationAddr(obj);
-                string? asyncMethod = ExtractAsyncMethod(type);
-
-                // Keep only async-relevant nodes to limit noise.
-                if (asyncMethod is null && awaiting.Count == 0 && contAddr == 0) continue;
-
-                nodes.Add(new AsyncNode(
-                    $"0x{obj.Address:x}", StatusOf(flags), asyncMethod, type,
-                    awaiting, contAddr == 0 ? null : $"0x{contAddr:x}", stopId));
+                string status = StatusOf(flags);
+                var continuation = ReadContinuation(obj, status);
+                // Every state machine is kept, whether or not its method name was recovered;
+                // other Tasks only when something async waits on them.
+                bool keep = IsStateMachineBox(obj.Type)
+                    || continuation.Address != 0
+                    || continuation.NoneReason == WaitReasons.Several;
+                if (keep) nodes.Add(() => BuildNode(obj, status, continuation, stopId));
             }
             return nodes.Build();
         });
     }
 
-    /// <summary>Follow continuation links from a starting Task, producing the
-    /// logical "what resumes next" chain (the async call stack upward).</summary>
+    /// <summary>Follow continuation links from a starting Task, producing the logical "what
+    /// resumes next" chain (the async call stack upward). The last node says in
+    /// <see cref="AsyncNode.ChainEnd"/> why the walk stopped there. An address that is not a
+    /// Task gives an empty chain.</summary>
     public IReadOnlyList<AsyncNode> FollowContinuations(int pid, long stopId, ulong startAddress, CancellationToken ct = default) => Read(pid, stopId, ct, runtime =>
     {
         var heap = runtime.Heap;
         var chain = new List<AsyncNode>();
-        var seen = new HashSet<ulong>();
+        var seen = new HashSet<ulong> { startAddress };
         ulong cur = startAddress;
-        while (cur != 0 && seen.Add(cur))
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
             var obj = heap.GetObject(cur);
-            if (obj.Type is null || !IsTask(obj.Type)) break;
-            int flags;
-            try { flags = obj.ReadField<int>("m_stateFlags"); }
-            catch { break; }
+            int flags = 0;
+            bool isTask = obj.Type is not null && IsTask(obj.Type);
+            if (isTask)
+            {
+                try { flags = obj.ReadField<int>("m_stateFlags"); }
+                catch { isTask = false; }
+            }
+            if (!isTask)
+            {
+                // The start is not a Task: no chain. A later link that cannot be read as one:
+                // the walk stops at the node before it, without claiming why.
+                if (chain.Count > 0) chain[^1] = chain[^1] with { ChainEnd = WaitReasons.Unknown };
+                break;
+            }
 
-            string type = obj.Type.Name ?? "?";
-            ulong contAddr = ContinuationAddr(obj);
-            chain.Add(new AsyncNode(
-                $"0x{cur:x}", StatusOf(flags), ExtractAsyncMethod(type), type,
-                ReadAwaiting(obj), contAddr == 0 ? null : $"0x{contAddr:x}", stopId));
-            cur = contAddr;
+            string status = StatusOf(flags);
+            var continuation = ReadContinuation(obj, status);
+            var node = BuildNode(obj, status, continuation, stopId);
+            if (continuation.Address == 0)
+            {
+                chain.Add(node with { ChainEnd = continuation.NoneReason });
+                break;
+            }
+            if (!seen.Add(continuation.Address))
+            {
+                chain.Add(node with { ChainEnd = WaitReasons.AlreadyVisited });
+                break;
+            }
+            chain.Add(node);
+            cur = continuation.Address;
         }
         return (IReadOnlyList<AsyncNode>)chain;
     });
 
-    // Addresses of the Tasks an async state machine box is parked on (its awaiters).
-    // Note: in Debug builds the compiler emits the state machine as a CLASS, in
-    // Release builds as a STRUCT. Handle both.
-    static IReadOnlyList<string> ReadAwaiting(ClrObject box)
+    static AsyncNode BuildNode(ClrObject obj, string status, ContinuationRead continuation, long stopId)
     {
-        var list = new List<string>();
-        if (box.Type?.Name?.Contains("AsyncStateMachineBox") != true) return list;
-
-        // Debug builds: state machine is a reference type.
-        try
-        {
-            var smObj = box.ReadObjectField("StateMachine");
-            if (!smObj.IsNull)
-            {
-                foreach (var f in AwaiterFields(smObj.Type))
-                {
-                    try { AddAwaiterTask(smObj.ReadValueTypeField(f), list); } catch { /* best-effort heap read: this field/layout may not be present */ }
-                }
-                if (list.Count > 0) return list;
-            }
-        }
-        catch { /* best-effort heap read: this field/layout may not be present */ }
-
-        // Release builds: state machine is a value type.
-        try
-        {
-            var smVal = box.ReadValueTypeField("StateMachine");
-            foreach (var f in AwaiterFields(smVal.Type))
-            {
-                try { AddAwaiterTask(smVal.ReadValueTypeField(f), list); } catch { /* best-effort heap read: this field/layout may not be present */ }
-            }
-        }
-        catch { /* best-effort heap read: this field/layout may not be present */ }
-        return list;
+        string type = obj.Type?.Name ?? "?";
+        var awaited = ReadAwait(obj);
+        return new AsyncNode(
+            $"0x{obj.Address:x}", status, ExtractAsyncMethod(type), type,
+            awaited.Awaiting, continuation.Address == 0 ? null : $"0x{continuation.Address:x}", stopId,
+            awaited.EmptyReason, awaited.AwaiterType, awaited.AwaitedObjectType,
+            continuation.NoneReason, continuation.Type);
     }
 
-    static IEnumerable<string> AwaiterFields(ClrType? smType)
-    {
-        if (smType is null) yield break;
-        foreach (var f in smType.Fields)
-        {
-            string name = f.Name ?? "";
-            string tn = f.Type?.Name ?? "";
-            // Compiler-generated awaiter fields are named <>u__N; their type
-            // (when resolvable) contains "Awaiter".
-            if (tn.Contains("Awaiter") || name.Contains("u__"))
-                yield return f.Name ?? "";
-        }
-    }
+    // What a Task awaits: the Tasks its state machine is suspended on, or why there are none.
+    readonly record struct AwaitRead(IReadOnlyList<string> Awaiting, string? EmptyReason, string? AwaiterType, string? AwaitedObjectType);
 
-    static void AddAwaiterTask(ClrValueType awaiter, List<string> list)
-    {
-        ulong addr = ReadAwaiterTask(awaiter);
-        if (addr != 0) list.Add($"0x{addr:x}");
-    }
+    const string StateField = "<>1__state";
+    const string AwaiterFieldPrefix = "<>u__";
 
-    // A TaskAwaiter has m_task directly; configured/value-task awaiters nest it.
-    static ulong ReadAwaiterTask(ClrValueType awaiter)
+    // The compiler stores an async method's progress in <>1__state: -1 while it runs (or before
+    // it starts), -2 once it has finished, N >= 0 while it is suspended at await number N. The
+    // awaiter of that await is in one of the <>u__ fields; the others are cleared, so at a
+    // suspension the only awaiter that holds anything is the current one.
+    static AwaitRead ReadAwait(ClrObject box)
     {
-        try
+        bool isStateMachine = IsStateMachineBox(box.Type);
+        StateMachineView sm = default;
+        int? state = null;
+        if (isStateMachine && TryGetStateMachine(box, out sm))
         {
-            var t = awaiter.ReadObjectField("m_task");
-            if (!t.IsNull) return t.Address;
+            try { state = sm.ReadState(); } catch { /* unreadable: the reason is unknown */ }
         }
-        catch { /* best-effort heap read: this field/layout may not be present */ }
-        // Look one level down for a nested awaiter struct that holds m_task.
-        try
+
+        var tasks = new List<string>();
+        string? awaiterType = null, heldType = null;
+        if (state >= 0)
         {
-            foreach (var f in awaiter.Type!.Fields)
+            foreach (var f in sm.Type!.Fields)
             {
-                if (f.Type?.IsValueType != true || string.IsNullOrEmpty(f.Name)) continue;
+                if (f.Name is not { } name || !name.StartsWith(AwaiterFieldPrefix, StringComparison.Ordinal)) continue;
                 try
                 {
-                    var inner = awaiter.ReadValueTypeField(f.Name);
-                    var t = inner.ReadObjectField("m_task");
-                    if (!t.IsNull) return t.Address;
+                    if (f.IsObjectReference)
+                    {
+                        // A reference-type awaiter (a custom one) is stored in an object field.
+                        var awaiter = sm.ReadObject(name);
+                        if (awaiter.IsNull) continue;
+                        if (IsTask(awaiter.Type)) tasks.Add($"0x{awaiter.Address:x}");
+                        else awaiterType ??= awaiter.Type?.Name;
+                    }
+                    else
+                    {
+                        var awaiter = sm.ReadStruct(name);
+                        var held = HeldObject(awaiter, depth: 0);
+                        if (held is not { } h) continue; // a cleared (default) awaiter
+                        if (IsTask(h.Type)) tasks.Add($"0x{h.Address:x}");
+                        else
+                        {
+                            awaiterType ??= awaiter.Type?.Name ?? f.Type?.Name;
+                            heldType ??= h.Type?.Name;
+                        }
+                    }
                 }
-                catch { /* best-effort heap read: this field/layout may not be present */ }
+                catch { /* best-effort heap read: an unreadable awaiter is not counted as found */ }
             }
         }
-        catch { /* best-effort heap read: this field/layout may not be present */ }
-        return 0;
+
+        string? reason = ClassifyAwaiting(isStateMachine, state, tasks.Count, awaiterType is not null);
+        return reason == WaitReasons.AwaiterHoldsNoTask
+            ? new(tasks, reason, awaiterType, heldType)
+            : new(tasks, reason, null, null);
     }
 
-    // The Task that continues when this one completes (if the continuation is a Task).
-    static ulong ContinuationAddr(ClrObject obj)
+    /// <summary>Why a node's <c>awaiting</c> is empty, from what was read: whether the Task is
+    /// a state machine, its state (null when unreadable), how many awaited Tasks were found,
+    /// and whether an awaiter holding something other than a Task was found. Null when the
+    /// list is not empty.</summary>
+    internal static string? ClassifyAwaiting(bool isStateMachine, int? state, int tasksFound, bool nonTaskAwaiterFound)
     {
+        if (!isStateMachine) return WaitReasons.NotAStateMachine;
+        if (state is null) return WaitReasons.Unknown;
+        if (state < 0) return WaitReasons.NotSuspended;
+        if (tasksFound > 0) return null;
+        return nonTaskAwaiterFound ? WaitReasons.AwaiterHoldsNoTask : WaitReasons.Unknown;
+    }
+
+    // What a struct awaiter holds: the first Task among its references (searched one nested
+    // struct deep, which covers TaskAwaiter's m_task and ValueTaskAwaiter's _value._obj), or
+    // else its first non-null reference; null when it holds nothing (a cleared awaiter).
+    static ClrObject? HeldObject(ClrValueType value, int depth)
+    {
+        if (value.Type is null) return null;
+        ClrObject? other = null;
+        foreach (var f in value.Type.Fields)
+        {
+            if (f.Name is not { } name) continue;
+            ClrObject? found = null;
+            try
+            {
+                if (f.IsObjectReference)
+                {
+                    var o = value.ReadObjectField(name);
+                    if (!o.IsNull) found = o;
+                }
+                else if (f.IsValueType && depth < 2)
+                {
+                    found = HeldObject(value.ReadValueTypeField(name), depth + 1);
+                }
+            }
+            catch { /* best-effort heap read: this field/layout may not be present */ }
+            if (found is not { } h) continue;
+            if (IsTask(h.Type)) return h;
+            other ??= h;
+        }
+        return other;
+    }
+
+    // The state machine inside a box: a class instance in an unoptimized build, a struct
+    // stored in the box in an optimized one.
+    readonly struct StateMachineView
+    {
+        readonly ClrObject _object;
+        readonly ClrValueType _value;
+        readonly bool _isObject;
+        public StateMachineView(ClrObject o) { _object = o; _isObject = true; }
+        public StateMachineView(ClrValueType v) { _value = v; }
+        public ClrType? Type => _isObject ? _object.Type : _value.Type;
+        public int ReadState() => _isObject ? _object.ReadField<int>(StateField) : _value.ReadField<int>(StateField);
+        public ClrObject ReadObject(string field) => _isObject ? _object.ReadObjectField(field) : _value.ReadObjectField(field);
+        public ClrValueType ReadStruct(string field) => _isObject ? _object.ReadValueTypeField(field) : _value.ReadValueTypeField(field);
+    }
+
+    static bool TryGetStateMachine(ClrObject box, out StateMachineView sm)
+    {
+        sm = default;
+        bool asStruct = box.Type?.GetFieldByName("StateMachine")?.IsValueType == true;
+        if (!asStruct)
+        {
+            try
+            {
+                var o = box.ReadObjectField("StateMachine");
+                if (!o.IsNull && HasStateField(o.Type)) { sm = new StateMachineView(o); return true; }
+            }
+            catch { /* not a reference: try the struct layout */ }
+        }
         try
         {
-            var c = obj.ReadObjectField("m_continuationObject");
-            if (!c.IsNull && c.Type is not null && IsTask(c.Type)) return c.Address;
+            var v = box.ReadValueTypeField("StateMachine");
+            if (HasStateField(v.Type)) { sm = new StateMachineView(v); return true; }
         }
         catch { /* best-effort heap read: this field/layout may not be present */ }
-        return 0;
+        return false;
     }
+
+    static bool HasStateField(ClrType? t) => t?.GetFieldByName(StateField) is not null;
+
+    // What runs when a Task completes: the Task it continues into, or why there is none.
+    readonly record struct ContinuationRead(ulong Address, string? NoneReason, string? Type);
+
+    static ContinuationRead ReadContinuation(ClrObject task, string status)
+    {
+        ClrObject c = default;
+        bool read;
+        try { c = task.ReadObjectField("m_continuationObject"); read = c.IsNull || c.Type is not null; }
+        catch { read = false; }
+        string? typeName = read && !c.IsNull ? c.Type!.Name : null;
+        string? reason = ClassifyContinuation(status, read, read && c.IsNull, read && !c.IsNull && IsTask(c.Type), typeName);
+        return reason is null
+            ? new(c.Address, null, null)
+            : new(0, reason, reason == WaitReasons.NotATask ? typeName : null);
+    }
+
+    /// <summary>Why a node has no <c>continuationAddress</c>, from what was read: the Task's
+    /// status, whether its continuation field and the object's type were read, whether it is
+    /// null, whether it is a Task, and its type name. Null when the continuation is a Task.</summary>
+    internal static string? ClassifyContinuation(string status, bool read, bool isNull, bool isTask, string? typeName)
+    {
+        if (IsCompleted(status)) return WaitReasons.Completed;
+        if (!read) return WaitReasons.Unknown;
+        if (isNull) return WaitReasons.None;
+        if (isTask) return null;
+        // The runtime keeps several continuations in a List<object>.
+        return typeName?.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) == true
+            ? WaitReasons.Several
+            : WaitReasons.NotATask;
+    }
+
+    static bool IsCompleted(string status) => status is "RanToCompletion" or "Faulted" or "Canceled";
+
+    static bool IsStateMachineBox(ClrType? t) => t?.Name?.Contains("AsyncStateMachineBox", StringComparison.Ordinal) == true;
 
     static bool IsTask(ClrType? t)
     {
@@ -356,16 +472,19 @@ public sealed class TaskInspector : IDisposable
         }
         catch { /* best-effort heap read: this field/layout may not be present */ }
 
-        // Async method name, if this Task is (or continues into) an async state
-        // machine box like AsyncStateMachineBox<Foo+<Method>d__N>.
-        string? asyncMethod = ExtractAsyncMethod(typeName) ?? ExtractAsyncMethod(continuation);
-
-        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, asyncMethod, continuation, stopId);
+        // The async method whose state machine this Task is, as in the async graph. The method a
+        // Task resumes when it completes is named in the continuation's type, not here.
+        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, ExtractAsyncMethod(typeName), continuation, stopId);
     }
 
+    /// <summary>The method of an async state machine box, recovered from its type name; null for
+    /// a Task that is not a state machine, and for an async lambda, which has no method name of its
+    /// own (its compiler-generated name contains the enclosing method's, which is not the method
+    /// that is waiting).</summary>
     internal static string? ExtractAsyncMethod(string? typeName)
     {
         if (typeName is null || !typeName.Contains("AsyncStateMachineBox")) return null;
+        if (LambdaStateMachine.IsMatch(typeName)) return null;
         foreach (var pat in MethodPatterns)
         {
             var m = pat.Match(typeName);

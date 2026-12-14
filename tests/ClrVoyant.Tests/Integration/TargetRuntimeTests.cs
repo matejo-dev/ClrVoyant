@@ -90,6 +90,104 @@ public sealed class TargetRuntimeTests
         finally { await Cleanup(mgr); }
     }
 
+    /// <summary>
+    /// The wait chains of the sample (one case per way a chain can end), as the async tools
+    /// report them at the breakpoint. Each node is found by the compiler-generated name of its
+    /// state machine, which is stable across runtimes.
+    /// </summary>
+    [TargetRuntimeTheory, AllTargetRuntimes]
+    public async Task Wait_chains_of_the_sample_as_read_at_the_breakpoint(string tfm)
+    {
+        var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg));
+        using var inspector = new TaskInspector();
+        try
+        {
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
+            await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
+            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 30000)).State);
+
+            var tasks = (await TaskTools.ListTasks(mgr, inspector)).Items;
+            var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;
+            AsyncNode Node(string marker) => Assert.Single(graph, n => n.TypeName.Contains(marker, StringComparison.Ordinal));
+
+            // Main is running (the thread is in Calc.Compute): read as not suspended, unlike a
+            // method parked at an await. Its chain ends at a thread blocked on it, not at a Task.
+            var main = Node("<<Main>$>d__");
+            Assert.Empty(main.Awaiting);
+            Assert.Equal(WaitReasons.NotSuspended, main.AwaitingEmptyReason);
+            var mainChain = Assert.Single(await TaskTools.GetAsyncCallstack(mgr, inspector, main.Address));
+            Assert.Equal(WaitReasons.NotATask, mainChain.ChainEnd);
+            Assert.Equal("System.Threading.Tasks.Task+SetOnInvokeMres", mainChain.ContinuationType);
+
+            // AwaitForever is suspended on the TaskCompletionSource's Task. asyncMethod is the Task's
+            // own method in every tool, so that Task has none, in get_task as in the graph.
+            var forever = Assert.Single(graph, n => n.TypeName.Contains("g__AwaitForever|", StringComparison.Ordinal)
+                && n.Awaiting.Count == 1 && graph.Any(g => g.Address == n.Awaiting[0] && g.ContinuationAddress == n.Address));
+            Assert.Null(forever.AwaitingEmptyReason);
+            var gate = Assert.Single(graph, n => n.Address == forever.Awaiting[0]);
+            Assert.Null(gate.AsyncMethod);
+            Assert.Equal(WaitReasons.NotAStateMachine, gate.AwaitingEmptyReason);
+            Assert.Null((await TaskTools.GetTask(mgr, inspector, gate.Address))!.AsyncMethod);
+            Assert.All(tasks, t => Assert.Equal(TaskInspector.ExtractAsyncMethod(t.TypeName), t.AsyncMethod));
+
+            // A slow Task.Delay and a Task that is never completed read the same way: they differ in
+            // the observed type of the awaited Task only, and nothing calls one healthy or stuck.
+            var slow = Node("g__SlowWait|");
+            var delay = Assert.Single(graph, n => n.Address == Assert.Single(slow.Awaiting));
+            Assert.Contains("DelayPromise", delay.TypeName, StringComparison.Ordinal);
+            static AsyncNode Shape(AsyncNode n) => n with { Address = "", AsyncMethod = null, TypeName = "", Awaiting = Array.Empty<string>(), ContinuationAddress = n.ContinuationAddress is null ? null : "" };
+            Assert.Equal(Shape(forever), Shape(slow));
+            Assert.Equal(Shape(gate), Shape(delay));
+
+            // Reading an empty channel awaits a ValueTask whose source is the channel's operation.
+            var read = Node("g__ReadOne|");
+            Assert.Empty(read.Awaiting);
+            Assert.Equal(WaitReasons.AwaiterHoldsNoTask, read.AwaitingEmptyReason);
+            Assert.StartsWith("System.Runtime.CompilerServices.ValueTaskAwaiter<", read.AwaiterType);
+            Assert.StartsWith("System.Threading.Channels.", read.AwaitedObjectType);
+
+            // A ValueTask backed by a Task is followed to that Task.
+            var valueTask = Node("g__AwaitValueTask|");
+            Assert.Equal(valueTask.Address, Assert.Single(graph, n => n.Address == Assert.Single(valueTask.Awaiting)).ContinuationAddress);
+
+            // Two Tasks awaiting each other: the chain stops where it comes back, and says so; it
+            // does not say why they wait.
+            var cycle = graph.Where(n => n.TypeName.Contains("g__AwaitOther|", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, cycle.Count);
+            var loop = await TaskTools.GetAsyncCallstack(mgr, inspector, cycle[0].Address);
+            Assert.Equal(2, loop.Count);
+            Assert.Equal(loop[0].Address, loop[1].ContinuationAddress);
+            Assert.Null(loop[0].ChainEnd);
+            Assert.Equal(WaitReasons.AlreadyVisited, loop[1].ChainEnd);
+            Assert.DoesNotContain("deadlock", System.Text.Json.JsonSerializer.Serialize(loop), StringComparison.OrdinalIgnoreCase);
+
+            // One Task awaited by two methods is in the graph, with several continuations.
+            var twoWaiters = graph.Where(n => n.TypeName.Contains("g__AwaitForever|", StringComparison.Ordinal) && n.Address != forever.Address).ToList();
+            Assert.Equal(2, twoWaiters.Count);
+            var shared = Assert.Single(graph, n => n.Address == Assert.Single(twoWaiters.SelectMany(w => w.Awaiting).Distinct()));
+            Assert.Equal(WaitReasons.Several, shared.NoContinuationReason);
+            Assert.Equal(WaitReasons.Several, Assert.Single(await TaskTools.GetAsyncCallstack(mgr, inspector, shared.Address)).ChainEnd);
+
+            // Async lambdas have no method name of their own, and every one is in the graph.
+            var lambdas = graph.Where(n => n.TypeName.Contains(">b__", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, lambdas.Count);
+            Assert.All(lambdas, n => Assert.Null(n.AsyncMethod));
+            Assert.Equal(WaitReasons.AwaiterHoldsNoTask, Node("<<ReadInLambda>b__").AwaitingEmptyReason);
+
+            // Every state machine is in the graph, and every empty list or absent link says why.
+            Assert.Equal(tasks.Count(t => t.TypeName.Contains("AsyncStateMachineBox", StringComparison.Ordinal)),
+                graph.Count(n => n.TypeName.Contains("AsyncStateMachineBox", StringComparison.Ordinal)));
+            Assert.All(graph, n => Assert.True(n.Awaiting.Count > 0 || n.AwaitingEmptyReason is not null, n.Address));
+            Assert.All(graph, n => Assert.True(n.ContinuationAddress is not null || n.NoContinuationReason is not null, n.Address));
+
+            // An address that is not a Task: an empty chain and no task.
+            const string notATask = "0x10";
+            Assert.Empty(await TaskTools.GetAsyncCallstack(mgr, inspector, notATask));
+            Assert.Null(await TaskTools.GetTask(mgr, inspector, notATask));
+        }
+        finally { await Cleanup(mgr); }
+    }
+
     static async Task Cleanup(SessionManager mgr)
     {
         foreach (var s in mgr.List())

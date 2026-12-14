@@ -211,10 +211,53 @@ message.
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation?, stopId }`. `total` counts every match of the filter. |
+| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation?, stopId }`. `asyncMethod` is the method whose async state machine the Task is, as in the graph; `continuation` is the type of what runs when it completes (for a Task an async method awaits, that type names the method). `total` counts every match of the filter. |
 | `get_task` `RO` | `address` (hex `0x...` or decimal), `sessionId?`, `stopId?` | One task as above, or `null` if the address is not a Task. A malformed address is an error result. With `stopId`, a stop that is not the current one is an error result and nothing is read; without it, the address is read at the current stop. |
-| `get_async_graph` `RO` | `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId }`: for each async Task, the Tasks it is parked on and the Task it continues into. |
-| `get_async_callstack` `RO` | `address`, `sessionId?`, `stopId?` | Array of the same nodes: the continuation chain starting at the given Task. Not paged. `stopId` as for `get_task`. |
+| `get_async_graph` `RO` | `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of [async nodes](#async-nodes): every async state machine, and every other Task that continues into a Task or has several continuations. |
+| `get_async_callstack` `RO` | `address`, `sessionId?`, `stopId?` | Array of [async nodes](#async-nodes): the continuation chain starting at the given Task. The last node has `chainEnd`, why the walk stopped there. An address that is not a Task gives `[]`. Not paged. `stopId` as for `get_task`. |
+
+### Async nodes
+
+`{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId, awaitingEmptyReason?, awaiterType?, awaitedObjectType?, noContinuationReason?, continuationType?, chainEnd? }`
+
+- `asyncMethod` is the method whose state machine the Task is, when the compiler-generated
+  type name gives it. It is absent for a Task that is not a state machine and for an async
+  lambda, whose generated name contains the enclosing method's name, not its own.
+- `awaiting` lists the Tasks the state machine is suspended on. When it is empty,
+  `awaitingEmptyReason` says why:
+
+  | Value | Meaning |
+  |---|---|
+  | `notSuspended` | The state machine was read and is not at an await: it is running (on some thread), has not started, or has finished. |
+  | `awaiterHoldsNoTask` | Suspended at an await whose awaiter holds no Task. `awaiterType` names the awaiter; `awaitedObjectType`, when present, what it holds instead (a `ValueTask`'s source, such as a channel's read operation). |
+  | `notAStateMachine` | The Task is not an async method (a `TaskCompletionSource`'s Task, `Task.Delay`, `WhenAll`, ...): it awaits nothing itself. |
+  | `unknown` | The state or the awaiter could not be read. Nothing is claimed. |
+
+- `continuationAddress` is the Task that resumes when this one completes. When it is absent,
+  `noContinuationReason` says why:
+
+  | Value | Meaning |
+  |---|---|
+  | `none` | Nothing is registered to run on completion. |
+  | `notATask` | What runs is not a Task; `continuationType` names it (`Task+SetOnInvokeMres` is a thread blocked in `Wait` or `GetResult`). |
+  | `several` | Several continuations are registered. |
+  | `completed` | The Task has completed; its continuations have run. |
+  | `unknown` | The continuation could not be read. |
+
+- `chainEnd` (last node of `get_async_callstack` only) is the last node's `noContinuationReason`,
+  `alreadyVisited` when its continuation is a Task already in the chain, or `unknown` when
+  the next link could not be read as a Task.
+
+These are observations at one stop, not verdicts. In particular:
+
+- A chain that comes back to a Task already visited is a loop of continuations. It is not
+  by itself a deadlock.
+- A pending Task with no async method behind it (`notAStateMachine`, nothing awaiting it
+  in the graph) is not proof that nobody will complete it: any code holding its
+  `TaskCompletionSource` can.
+- One stop cannot tell a slow wait from one that will never end: a long `Task.Delay` and a
+  Task that is never completed read the same way, and differ only in the type of the
+  awaited Task.
 
 ## Typical loop
 

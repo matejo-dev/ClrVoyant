@@ -10,6 +10,8 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-14
+
 ### Breaking
 
 - **A `frameId` or `variablesReference` from an earlier stop is an error result.** It used
@@ -21,6 +23,12 @@ project version or the release workflow fails.
 - **`debug_status` and `list_sessions` show `stop` only while the session is stopped**, as
   the tool reference already said. They used to keep showing the last stop after the target
   resumed, exited or restarted.
+- **`asyncMethod` in `list_tasks` and `get_task` is the Task's own async method only**, as in
+  `get_async_graph`. It used to fall back to the method of the Task's continuation, so a
+  `TaskCompletionSource`'s Task or a `Task.Delay` was labelled with the method that awaits
+  it. That method is still named in `continuation`'s type (GitHub issue #12).
+- **An async lambda has no `asyncMethod`.** One in top-level code used to be labelled `Main`,
+  the method its compiler-generated name mentions.
 
 ### Added
 
@@ -30,11 +38,24 @@ project version or the release workflow fails.
   the server process, across sessions and restarts.
 - `get_task` and `get_async_callstack` take an optional `stopId`: when it is not the current
   stop, the call is an error result and nothing is read at that address.
+- **The async graph says why a list is empty or a chain ends** (GitHub issue #12). Nodes of
+  `get_async_graph` and `get_async_callstack` carry `awaitingEmptyReason` (`notSuspended`,
+  `awaiterHoldsNoTask` with `awaiterType` and `awaitedObjectType`, `notAStateMachine`,
+  `unknown`) and `noContinuationReason` (`none`, `notATask` with `continuationType`,
+  `several`, `completed`, `unknown`); the last node of `get_async_callstack` carries
+  `chainEnd`, which can also be `alreadyVisited`. A reason is given only when the data that
+  shows it was read: what could not be read is `unknown`. `docs/tools.md` and the playbook
+  say what these observations do not prove.
+- An awaited `ValueTask` backed by a Task is followed like a Task.
 
 ### Changed
 
 - `get_variables` with `variablesReference` 0 says that the debugger reports nothing to
   expand there, instead of passing on netcoredbg's bare `0x80004005`.
+- `get_async_graph` lists every async state machine, including those whose method name is
+  not recovered (async lambdas) and that await no Task, and every Task with several
+  continuations (a Task awaited by more than one method). Both were left out, though other
+  nodes pointed at them.
 
 ## [0.3.1] - 2026-12-14
 
@@ -202,7 +223,8 @@ project version or the release workflow fails.
 
 First release.
 
-[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.0...v0.2.1
