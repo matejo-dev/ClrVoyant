@@ -135,7 +135,7 @@ public sealed class TargetRuntimeTests
             var slow = Node("g__SlowWait|");
             var delay = Assert.Single(graph, n => n.Address == Assert.Single(slow.Awaiting));
             Assert.Contains("DelayPromise", delay.TypeName, StringComparison.Ordinal);
-            static AsyncNode Shape(AsyncNode n) => n with { Address = "", AsyncMethod = null, TypeName = "", Awaiting = Array.Empty<string>(), ContinuationAddress = n.ContinuationAddress is null ? null : "" };
+            static AsyncNode Shape(AsyncNode n) => n with { Address = "", AsyncMethod = null, TypeName = "", Awaiting = Array.Empty<string>(), ContinuationAddress = n.ContinuationAddress is null ? null : "", VariablesReference = 0 };
             Assert.Equal(Shape(forever), Shape(slow));
             Assert.Equal(Shape(gate), Shape(delay));
 

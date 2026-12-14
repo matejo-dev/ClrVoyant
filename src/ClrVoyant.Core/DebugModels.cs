@@ -69,7 +69,10 @@ public sealed record StackFrame(int Id, string Function, string? File, int? Line
 
 public sealed record Scope(string Name, int VariablesReference);
 
-public sealed record Variable(string Name, string Value, string Type, int VariablesReference);
+/// <summary>A variable as get_variables returns it. <paramref name="Address"/> is set for an object
+/// read from the heap (see <see cref="HeapReference"/>): where it lives at this stop, which tells two
+/// objects apart without running code. The debugger does not report one.</summary>
+public sealed record Variable(string Name, string Value, string Type, int VariablesReference, string? Address = null);
 
 public sealed record EvaluateResult(string Result, string Type, int VariablesReference);
 
@@ -79,7 +82,9 @@ public sealed record ExceptionInfo(string TypeName, string Description, string? 
 /// <paramref name="AsyncMethod"/> is the method whose async state machine this Task is, when its
 /// name could be recovered; <paramref name="Continuation"/> is the type of what runs when it
 /// completes. <paramref name="StopId"/> is the stop whose heap it was read from: its
-/// <paramref name="Address"/> means this Task only at that stop.</summary>
+/// <paramref name="Address"/> means this Task only at that stop. <paramref name="VariablesReference"/>
+/// expands, with get_variables at the same stop, into the async method's <c>this</c>, parameters and
+/// hoisted locals, or into the fields of any other Task (0 until the session issues it).</summary>
 public sealed record TaskInfo(
     long TaskId,
     string Address,
@@ -87,7 +92,8 @@ public sealed record TaskInfo(
     string TypeName,
     string? AsyncMethod,
     string? Continuation,
-    long StopId);
+    long StopId,
+    int VariablesReference = 0);
 
 /// <summary>A node in the async await/continuation graph.
 /// <paramref name="Awaiting"/> are the addresses of Tasks this state machine is parked on; when it
@@ -98,7 +104,8 @@ public sealed record TaskInfo(
 /// with <paramref name="ContinuationType"/> when the continuation is not a Task.
 /// <paramref name="StopId"/> is the stop whose heap it was read from: the addresses mean these
 /// Tasks only at that stop. <paramref name="ChainEnd"/> is set on the last node of an async call
-/// stack only: why the walk stopped there.</summary>
+/// stack only: why the walk stopped there. <paramref name="VariablesReference"/> is as on
+/// <see cref="TaskInfo"/>.</summary>
 public sealed record AsyncNode(
     string Address,
     string Status,
@@ -112,7 +119,8 @@ public sealed record AsyncNode(
     string? AwaitedObjectType,
     string? NoContinuationReason,
     string? ContinuationType,
-    string? ChainEnd = null);
+    string? ChainEnd = null,
+    int VariablesReference = 0);
 
 /// <summary>
 /// The closed set of reasons the async tools give for what they did not find. A reason other

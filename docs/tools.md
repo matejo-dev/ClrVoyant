@@ -68,7 +68,7 @@ instead of a bare array:
 | Field | Meaning |
 |---|---|
 | `items` | At most `max` entries starting at `offset`. |
-| `total` | Number of matching entries, when it can be counted. Omitted for `get_variables` (the debugger does not report it). |
+| `total` | Number of matching entries, when it can be counted. Omitted for `get_variables` when the debugger answers (it does not report it); present for [variables read from the heap](#variables-read-from-the-heap). |
 | `truncated` | `true` when more entries exist beyond this page. |
 | `nextOffset` | The `offset` to pass for the next page; omitted on the last page. `truncated` is exactly "`nextOffset` is present". |
 
@@ -197,7 +197,7 @@ a reported event is consumed, so asking again does not return it again.
 | `get_threads` `RO` | `sessionId?` | Array of `{ id, name }`. |
 | `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; use `id` as `frameId`, at this stop only. |
 | `get_scopes` `RO` | `frameId`, `sessionId?` | Array of `{ name, variablesReference }`. |
-| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ name, value, type, variablesReference }`; walk `variablesReference` to expand nested objects. The page is requested from the debugger itself, so a huge collection costs one bounded request; `total` is absent. Fields are read as stored, but **to show a property the debugger calls its getter** in the debuggee, which can change state (a lazily created field, a counter); netcoredbg has no option to list children without doing so. Not marked read-only for that reason. |
+| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ name, value, type, variablesReference, address? }`; walk `variablesReference` to expand nested objects. A reference that comes from a Task is [read from the heap](#variables-read-from-the-heap), with nothing run in the debuggee. Otherwise the page is requested from the debugger itself, so a huge collection costs one bounded request; `total` is absent. Fields are read as stored, but **to show a property the debugger calls its getter** in the debuggee, which can change state (a lazily created field, a counter); netcoredbg has no option to list children without doing so. Not marked read-only for that reason. |
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. For plain inspection use `get_variables`, which runs no code you write (it does call property getters). See [security.md](security.md). |
 | `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception; `null` otherwise. The debugger reads `details` through the exception's `StackTrace` and `InnerException` getters, which run in the debuggee (a type can override `StackTrace`); not marked read-only for that reason. |
 
@@ -211,14 +211,45 @@ message.
 
 | Tool | Parameters (default) | Returns / semantics |
 |---|---|---|
-| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation?, stopId }`. `asyncMethod` is the method whose async state machine the Task is, as in the graph; `continuation` is the type of what runs when it completes (for a Task an async method awaits, that type names the method). `total` counts every match of the filter. |
+| `list_tasks` `RO` | `status?` (case-insensitive, e.g. `WaitingForActivation`, `Faulted`), `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ taskId, address, status, typeName, asyncMethod?, continuation?, stopId, variablesReference }`. `variablesReference` [expands into the Task's state](#variables-read-from-the-heap). `asyncMethod` is the method whose async state machine the Task is, as in the graph; `continuation` is the type of what runs when it completes (for a Task an async method awaits, that type names the method). `total` counts every match of the filter. |
 | `get_task` `RO` | `address` (hex `0x...` or decimal), `sessionId?`, `stopId?` | One task as above, or `null` if the address is not a Task. A malformed address is an error result. With `stopId`, a stop that is not the current one is an error result and nothing is read; without it, the address is read at the current stop. |
 | `get_async_graph` `RO` | `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of [async nodes](#async-nodes): every async state machine, and every other Task that continues into a Task or has several continuations. |
 | `get_async_callstack` `RO` | `address`, `sessionId?`, `stopId?` | Array of [async nodes](#async-nodes): the continuation chain starting at the given Task. The last node has `chainEnd`, why the walk stopped there. An address that is not a Task gives `[]`. Not paged. `stopId` as for `get_task`. |
 
+### Variables read from the heap
+
+A suspended async method has no stack frame, so the debugger cannot show its variables. Its
+state is in its state machine on the heap, and every Task the async tools return carries a
+`variablesReference` into it ([ADR-0014](adr/0014-heap-backed-variables.md)). `get_variables`
+takes it like any other reference:
+
+- For an async method's Task: `this` first, then the parameters and the hoisted locals under
+  their source names (`<sku>5__2` is shown as `sku`). The compiler's bookkeeping (state,
+  builder, awaiters, spilled temporaries) is not listed; any other compiler-named field is
+  listed under its metadata name. In an optimized build only what lives across an `await`
+  is hoisted, so fewer locals exist.
+- For any other Task: the Task object's fields.
+- Below that, objects expand into their **fields as stored**, including those inherited and
+  those the debugger hides (a primary constructor's `<name>P`, an auto-property's
+  `<Name>k__BackingField`), arrays into their elements (`[0]`, `[1]`, ...), structs into
+  their fields. **Properties and static fields are not listed**: showing a property means
+  running its getter.
+- Values are formatted from memory: numbers, `bool`, `char`, enums as their number,
+  `decimal`, `DateTime`, `TimeSpan`, `Guid`; strings quoted, cut at 1024 characters (the
+  value says so); `null`; an object as `{TypeName}`, an array as `{T[n]}`. A value that
+  cannot be read is `<unreadable>`. The type of a null field whose declared type the runtime
+  has not loaded is `?`.
+- Every object carries `address`: two variables with the same address are the same object.
+- The page has an exact `total`. The references are valid at their stop only, like any other.
+
+Nothing runs in the debuggee on this path, unlike variables the debugger reads.
+
 ### Async nodes
 
-`{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId, awaitingEmptyReason?, awaiterType?, awaitedObjectType?, noContinuationReason?, continuationType?, chainEnd? }`
+`{ address, status, asyncMethod?, typeName, awaiting[], continuationAddress?, stopId, awaitingEmptyReason?, awaiterType?, awaitedObjectType?, noContinuationReason?, continuationType?, chainEnd?, variablesReference }`
+
+- `variablesReference` [expands into the Task's state](#variables-read-from-the-heap), as on
+  `list_tasks`.
 
 - `asyncMethod` is the method whose state machine the Task is, when the compiler-generated
   type name gives it. It is absent for a Task that is not a state machine and for an async

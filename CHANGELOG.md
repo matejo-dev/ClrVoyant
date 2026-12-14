@@ -18,6 +18,17 @@ project version or the release workflow fails.
   read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
   timeout (GitHub issue #22).
 
+- **Read what a suspended async method holds.** Every Task returned by `list_tasks`,
+  `get_task`, `get_async_graph` and `get_async_callstack` carries a `variablesReference`.
+  `get_variables` on it lists the method's `this`, parameters and hoisted locals, or a plain
+  Task's fields, and walks on from there. A method parked at an `await` has no stack frame,
+  so until now its state could only be seen by breaking in it on a rerun. These variables
+  are read from the heap at the stop: fields only, no getter runs, each object carries its
+  `address`, fields the debugger hides (such as a primary constructor's captures) are
+  listed, and the page has a `total`. It works the same on a launched or an attached
+  process, on Windows and Linux. See [ADR-0014](docs/adr/0014-heap-backed-variables.md).
+  ([#19](https://github.com/matejo-dev/ClrVoyant/issues/19))
+
 ### Changed
 
 - **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an

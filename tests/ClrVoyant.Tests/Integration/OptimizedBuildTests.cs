@@ -86,6 +86,39 @@ public sealed class OptimizedBuildTests
         }
     }
 
+    /// <summary>A suspended async method's state reads from its Task in an optimized build too,
+    /// where the state machine is a struct stored inside its box (ADR-0014). The compiler hoists
+    /// only what lives across an await there: the parameters, <c>this</c> and <c>unit</c> do.</summary>
+    [Fact]
+    public async Task Optimized_build_async_state_reads_from_the_task()
+    {
+        string outDir = Path.Combine(Path.GetTempPath(), $"clrvoyant-opt-{Guid.NewGuid():N}");
+        string csproj = Path.Combine(TestPaths.RepoRoot, "samples", "SampleApp", "SampleApp.csproj");
+        using var inspector = new ClrVoyant.Inspection.TaskInspector();
+        var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg), inspector);
+        try
+        {
+            BuildOptimized(csproj, outDir);
+            await LifecycleTools.DebugLaunch(mgr, Path.Combine(outDir, "SampleApp.dll"));
+            await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, content: "int offset = squared + 7;");
+            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 20000)).State);
+
+            var task = Assert.Single((await TaskTools.ListTasks(mgr, inspector, status: "WaitingForActivation", max: 1000)).Items,
+                t => t.AsyncMethod == "PriceAsync");
+            var locals = (await InspectionTools.GetVariables(mgr, task.VariablesReference)).Items;
+            Assert.Equal("this", locals[0].Name);
+            Assert.Equal("\"SKU-1\"", locals.Single(v => v.Name == "sku").Value);
+            Assert.Equal("12.5", locals.Single(v => v.Name == "unit").Value);
+            Assert.Contains((await InspectionTools.GetVariables(mgr, locals[0].VariablesReference)).Items, v => v.Name == "_misses");
+        }
+        finally
+        {
+            foreach (var s in mgr.List()) { try { await mgr.StopAsync(s.SessionId); } catch { } }
+            await mgr.DisposeAsync();
+            try { Directory.Delete(outDir, recursive: true); } catch { /* best effort */ }
+        }
+    }
+
     static void BuildOptimized(string csproj, string outDir)
     {
         // -p:Optimize=true overrides the sample's <Optimize>false>; keep a portable PDB.

@@ -48,6 +48,10 @@ public sealed class Session : IAsyncDisposable
     public string Id { get; }
     public IDebugEngine Engine { get; private set; }
 
+    /// <summary>Reads heap-backed variablesReferences (ADR-0014). Set by the session manager;
+    /// null where no heap reader is configured, and then such a reference cannot be read.</summary>
+    public IHeapReader? HeapReader { get; init; }
+
     /// <summary>The request used to launch this session, or null if it was created
     /// by attaching to an existing process. Only launched sessions can be restarted.</summary>
     public LaunchRequest? LaunchInfo { get; internal set; }
@@ -493,17 +497,63 @@ public sealed class Session : IAsyncDisposable
         return scopes.Select(s => s with { VariablesReference = handles.Variables.Issue(s.VariablesReference) }).ToList();
     }
 
-    /// <summary>One window of the children of a variablesReference. The engine is asked for the
-    /// window itself (start/count) plus one lookahead item, never for everything, so a huge
-    /// collection costs one bounded request; the lookahead is what tells whether more exist.</summary>
+    /// <summary>One window of the children of a variablesReference, whichever backs it (ADR-0014).
+    /// A debugger reference: the engine is asked for the window itself (start/count) plus one
+    /// lookahead item, never for everything, so a huge collection costs one bounded request; the
+    /// lookahead is what tells whether more exist. A heap reference: the heap reader reads the
+    /// window at the stop the reference was issued at, off the request thread, with an exact total.</summary>
     public async Task<Page<Variable>> GetVariablesAsync(int variablesReference, int offset, int max, CancellationToken ct = default)
     {
         Paging.Validate(offset, max);
         EnsureStopped();
-        var handles = CurrentHandles();
-        var fetched = await Engine.GetVariablesAsync(handles.Variables.Resolve(variablesReference, this), offset, max + 1, ct);
+        StopHandles handles;
+        long stopId;
+        lock (_gate) { handles = _handles; stopId = StopId; }
+        var target = handles.Variables.Resolve(variablesReference, this);
+
+        if (target.Heap is HeapReference heap)
+        {
+            var reader = HeapReader ?? throw new InvalidOperationException(
+                $"variablesReference {variablesReference} names an object on the heap, and this server has no heap reader to read it.");
+            int pid = Pid;
+            var page = await Task.Run(() => reader.ReadChildren(pid, stopId, heap, offset, max, ct), ct);
+            var items = page.Items
+                .Select(c => new Variable(c.Name, c.Value, c.Type, c.Children is { } r ? handles.Variables.Issue(r) : 0, c.Address))
+                .ToList();
+            return new Page<Variable>(items, page.Total, page.Truncated, page.NextOffset);
+        }
+
+        var fetched = await Engine.GetVariablesAsync(target.Engine, offset, max + 1, ct);
         var ours = fetched.Select(v => v with { VariablesReference = handles.Variables.Issue(v.VariablesReference) }).ToList();
         return Page<Variable>.FromLookahead(ours, offset, max);
+    }
+
+    /// <summary>The stop a heap read is about to read, captured while the target is verified stopped:
+    /// its process, its id, and the issuer of references into that stop's handle map. A caller that
+    /// names the stop its address comes from (<paramref name="expectedStopId"/>) is refused when that
+    /// is not the current one. References issued after the target moved on go into the map of the stop
+    /// that was read, which is no longer current, so they are refused when used.</summary>
+    public HeapRead BeginHeapRead(long? expectedStopId = null)
+    {
+        EnsureStopped();
+        StopHandles handles;
+        long stopId;
+        lock (_gate) { handles = _handles; stopId = StopId; }
+        if (expectedStopId is long expected && expected != stopId)
+            throw new InvalidOperationException(
+                $"Stop {expected} is not the current stop of session '{Id}' (that is stop {stopId}): a heap address names a Task only at the stop it was read at. Call list_tasks or get_async_graph again.");
+        return new HeapRead(Pid, stopId, handles.Variables);
+    }
+
+    /// <summary>See <see cref="BeginHeapRead"/>.</summary>
+    public sealed class HeapRead
+    {
+        readonly VariableHandleMap _variables;
+        internal HeapRead(int pid, long stopId, VariableHandleMap variables) { Pid = pid; StopId = stopId; _variables = variables; }
+        public int Pid { get; }
+        public long StopId { get; }
+        /// <summary>A variablesReference for the Task at <paramref name="address"/>, at this stop.</summary>
+        public int TaskReference(ulong address) => _variables.Issue(new HeapReference(HeapReferenceKind.Task, address));
     }
 
     public async Task<EvaluateResult> EvaluateAsync(string expression, int? frameId, string? context, CancellationToken ct = default)
@@ -531,8 +581,44 @@ public sealed class Session : IAsyncDisposable
     {
         public HandleMap Frames { get; } = new("frameId", zeroMeansNone: false,
             "frame ids are valid only at the stop that returned them; call get_callstack again");
-        public HandleMap Variables { get; } = new("variablesReference", zeroMeansNone: true,
+        public VariableHandleMap Variables { get; } = new();
+    }
+
+    /// <summary>What a variablesReference resolves to: a debugger reference, or an object on the heap.</summary>
+    internal readonly record struct VariableTarget(int Engine, HeapReference? Heap);
+
+    /// <summary>The variablesReferences handed out at one stop, over both backers (ADR-0014): the
+    /// debugger's own numbers, and objects on the heap. Each gets one number of ours, the same one each
+    /// time it comes back at this stop; numbers are never reused in the server process.</summary>
+    internal sealed class VariableHandleMap
+    {
+        readonly HandleMap _engine = new("variablesReference", zeroMeansNone: true,
             "references are valid only at the stop that returned them; call get_scopes again (or get_variables on the parent)");
+        readonly object _lock = new();
+        readonly Dictionary<int, HeapReference> _heap = new();
+        readonly Dictionary<HeapReference, int> _heapToOurs = new();
+
+        public int Issue(int engine) => _engine.Issue(engine);
+
+        public int Issue(HeapReference heap)
+        {
+            lock (_lock)
+            {
+                if (_heapToOurs.TryGetValue(heap, out int ours)) return ours;
+                ours = Interlocked.Increment(ref s_lastHandle);
+                _heapToOurs[heap] = ours;
+                _heap[ours] = heap;
+                return ours;
+            }
+        }
+
+        /// <exception cref="ArgumentException"><paramref name="ours"/> was not issued at this stop.</exception>
+        public VariableTarget Resolve(int ours, Session session)
+        {
+            lock (_lock)
+                if (_heap.TryGetValue(ours, out var heap)) return new VariableTarget(0, heap);
+            return new VariableTarget(_engine.Resolve(ours, session), null);
+        }
     }
 
     sealed class HandleMap(string name, bool zeroMeansNone, string hint)

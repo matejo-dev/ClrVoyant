@@ -160,9 +160,10 @@ public static class HostFactory
                     return new DapEngine(path);
                 };
             }
-            var sessions = new SessionManager(factory);
-            // A process that is gone must not keep a heap snapshot (or lend it to a recycled pid).
+            // The inspector also reads heap-backed variables (ADR-0014).
             var inspector = sp.GetRequiredService<TaskInspector>();
+            var sessions = new SessionManager(factory, inspector);
+            // A process that is gone must not keep a heap snapshot (or lend it to a recycled pid).
             sessions.DebuggeeEnded += inspector.Evict;
             return sessions;
         });
