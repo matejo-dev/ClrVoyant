@@ -142,6 +142,20 @@ internal static class ProcessLister
         return trimmed.Length <= MaxCommandLineChars ? trimmed : trimmed[..MaxCommandLineChars] + "...";
     }
 
+    /// <summary>The processor time (user plus kernel) process <paramref name="pid"/> has used,
+    /// or null when it cannot be read: no such process, access denied. Counts that process only,
+    /// not its children. On Linux it comes from /proc/[pid]/stat, in clock ticks (usually 10 ms).</summary>
+    public static TimeSpan? CpuTime(int pid)
+    {
+        if (pid <= 0) return null; // pid 0 names no debuggee (on Windows it is the Idle process)
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return p.TotalProcessorTime;
+        }
+        catch { return null; } // exited / access denied
+    }
+
     // Heuristic: a process is .NET (Core) if the CoreCLR runtime is loaded.
     public static bool IsDotNet(int pid)
         => OperatingSystem.IsWindows() ? IsDotNetWindows(pid) : IsDotNetLinux(pid);

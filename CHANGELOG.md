@@ -38,6 +38,14 @@ project version or the release workflow fails.
 
 ### Added
 
+- **Tell a busy process from an idle one.** `debug_status` reports the processor time the
+  debuggee has used (`cpuTimeMs`) and the time of the read (`readAt`); `get_output` reports
+  the time of the read and when output last arrived (`lastOutputAt`). Two reads a few seconds
+  apart now say whether a process that does not stop is computing or waiting, and how long it
+  has been silent: before, "no output for 2 s" and "no output for 2 min" looked the same. The
+  guidance says to wait with `wait_for_any_stop(timeoutMs)`, which resumes nothing, rather
+  than with `continue` (GitHub issue #26).
+
 - **`continue` and `step_*` say when the timeout ended the wait.** Their result carries
   `timedOut: true` in that case, as `wait_for_any_stop` already did. It used to be a bare
   `{"state":"Running"}`, the same answer as any other while the target runs, so a caller that

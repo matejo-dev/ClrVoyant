@@ -48,7 +48,7 @@ public static class ExecutionTools
 
     // Not read-only: a stop that is reported here is consumed, so asking again does not return it again.
     [McpServerTool(Name = "wait_for_any_stop", Title = "Wait for any session to stop", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Block until ANY session hits a stop (breakpoint, step, exception) or its process exits (or its debugger connection is lost), then report which one and its state; events that are no longer true are skipped. Essential when several processes run asynchronously.")]
+    [Description("Block until ANY session hits a stop (breakpoint, step, exception) or its process exits (or its debugger connection is lost), then report which one and its state; events that are no longer true are skipped. Essential when several processes run asynchronously. Also the way to wait while a target runs: it resumes nothing, so unlike continue it never sets a stopped target running.")]
     public static async Task<object> WaitForAnyStop(
         SessionManager sessions,
         [Description("Max time to wait, milliseconds.")] int timeoutMs = 30000,

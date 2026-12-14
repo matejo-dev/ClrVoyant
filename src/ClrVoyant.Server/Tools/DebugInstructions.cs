@@ -56,6 +56,12 @@ public static class DebugInstructions
         GOTCHAS
         - Introspection (threads/callstack/variables/tasks) requires the target STOPPED.
         - continue/step already block until the next stop; don't poll.
+        - To wait while the target runs, call wait_for_any_stop(timeoutMs): it resumes
+          nothing and returns early if any session stops or exits. Don't use continue with a
+          timeout as a sleep: on a stopped target it resumes execution.
+        - Busy or idle? While it runs, call debug_status twice: cpuTimeMs growing between the
+          two readAt means it is working, flat means it waits (a lock, I/O, a sleep).
+          get_output's lastOutputAt against its readAt says how long it has printed nothing.
         - Every stop has a stopId (in 'stop', and on every Task and async node). Cite it to say
           which stop an observation comes from. frameId, variablesReference and Task addresses
           are valid at their stop only: after continue/step, get them again. A stale frameId or

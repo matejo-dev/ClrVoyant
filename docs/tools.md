@@ -93,10 +93,10 @@ See [ADR-0013](adr/0013-bounded-paged-tool-results.md).
 | `debug_test` | `testProject` (a `.csproj` or its directory), `testName?` (passed to `dotnet test --filter`), `configuration` ("Debug"), `timeoutMs` (120000) | `SessionInfo` of the attached test host. Runs `dotnet test` with `VSTEST_HOST_DEBUG=1`, reads the host's PID, attaches. Fails at once, with the exit code and the end of the output, if `dotnet test` exits first (build error, no matching test); fails with a timeout message if no PID appears in time. The `dotnet test` process tree is ended with the session. |
 | `restart_debugging` `D` | `sessionId?` | `SessionInfo`. Terminates the debuggee and relaunches it with the same program, arguments and `env`; keeps the session id and all breakpoints. Only for sessions created by `debug_launch`. If the relaunch fails, the session is left `Exited` with its breakpoints, and the error says so. |
 | `set_auto_attach` `I` | `enabled` | `"auto-attach enabled"` or `"auto-attach disabled"`. Off by default. See [Auto-attach](#auto-attach). |
-| `debug_status` `RO` | `sessionId?` | `SessionInfo`. |
+| `debug_status` `RO` | `sessionId?` | `SessionInfo` with `cpuTimeMs?` and `readAt`: the processor time (user plus kernel, in milliseconds) the debuggee has used so far, and the server's UTC time of the read. `cpuTimeMs` counts that process only, not its children; it is absent once the process has ended or when it cannot be read. On Linux it moves in clock ticks, usually 10 ms. See [busy or idle](#busy-or-idle). |
 | `list_sessions` `RO` | none | Array of `SessionInfo`. |
 | `debug_stop` `D` | `sessionId?`, `terminate?` (bool) | `"stopped"`. See [Ownership](#ownership-what-debug_stop-ends). |
-| `get_output` `RO` | `sessionId?`, `maxChars` (10000, at least 1) | `{ text, truncated, state, exitCode? }`: the most recent stdout/stderr of the debuggee (a bounded capture of 64 KiB; the oldest part is dropped). `truncated` is true when earlier output is not included, whether dropped by the cap or cut by `maxChars`. Works in any state. For an attached process, output is captured only if the debugger relays it. |
+| `get_output` `RO` | `sessionId?`, `maxChars` (10000, at least 1) | `{ text, truncated, state, exitCode?, readAt, lastOutputAt? }`: the most recent stdout/stderr of the debuggee (a bounded capture of 64 KiB; the oldest part is dropped). `truncated` is true when earlier output is not included, whether dropped by the cap or cut by `maxChars`. `readAt` is the server's UTC time of the read; `lastOutputAt` is when the server last received stdout/stderr from the debuggee, absent if none since the launch or the last restart. A process that buffers its output can have printed more than has arrived. Works in any state. For an attached process, output is captured only if the debugger relays it. |
 
 `SessionInfo` is `{ sessionId, pid, state, stop?, exitCode? }`. `state` is one of
 `Starting`, `Running`, `Stopped`, `Exited`, `Faulted`. `stop` is
@@ -106,6 +106,24 @@ current. `exitCode` is present once the debuggee has exited and the debugger rep
 On Linux, a process killed by a signal (a crash such as SIGSEGV, or a kill) is reported
 with `exitCode` 1: netcoredbg logs the signal but does not pass it on, so 1 cannot be told
 apart from a program that called `exit(1)`.
+
+`debug_status` adds `cpuTimeMs?` and `readAt` (other tools leave them out).
+
+### Busy or idle
+
+Whether a process that does not stop is still working is a question for two reads, a
+few seconds apart, while it runs:
+
+- `debug_status` twice: `cpuTimeMs` growing by a large share of the wall time between the
+  two `readAt` (more than all of it, with several busy threads) means it computes; growing
+  little or not at all means it waits (a lock, I/O,
+  a sleep, an idle loop). A stopped process does not run its code, so its CPU time stays
+  nearly flat; that says nothing about the program.
+- `get_output`: `readAt` minus `lastOutputAt` is how long it has printed nothing.
+
+To wait between the two reads, call `wait_for_any_stop(timeoutMs)`: it resumes nothing
+and returns early if any session stops, exits or loses its debugger. `continue` with a
+timeout is not a sleep: on a stopped target it resumes execution.
 
 ### Ownership: what `debug_stop` ends
 

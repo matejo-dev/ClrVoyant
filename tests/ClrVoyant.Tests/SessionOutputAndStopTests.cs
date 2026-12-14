@@ -104,6 +104,29 @@ public class SessionOutputAndStopTests
     }
 
     [Fact]
+    public void Output_says_when_it_was_read_and_when_the_debuggee_last_printed()
+    {
+        var fake = new FakeDebugEngine();
+        var s = new Session("s1", fake);
+
+        var before = DateTimeOffset.UtcNow;
+        var silent = s.GetOutput(1000);
+        Assert.Null(silent.LastOutputAt); // nothing printed yet
+        Assert.InRange(silent.ReadAt, before, DateTimeOffset.UtcNow);
+        Assert.Equal(TimeSpan.Zero, silent.ReadAt.Offset);
+
+        var printing = DateTimeOffset.UtcNow;
+        fake.RaiseOutput("stdout", "line\n");
+        var printed = DateTimeOffset.UtcNow;
+        fake.RaiseOutput("console", "Loaded 'x.dll'\n"); // the debugger's chatter is not the debuggee printing
+
+        var o = s.GetOutput(1000);
+        Assert.NotNull(o.LastOutputAt);
+        Assert.InRange(o.LastOutputAt.Value, printing, printed);
+        Assert.True(o.ReadAt >= o.LastOutputAt.Value);
+    }
+
+    [Fact]
     public async Task The_get_output_tool_reads_the_active_sessions_output_state_and_exit_code()
     {
         var (mgr, engines) = NewManager();
@@ -116,6 +139,38 @@ public class SessionOutputAndStopTests
         Assert.Equal("hello", o.Text);
         Assert.Equal(SessionState.Exited, o.State);
         Assert.Equal(5, o.ExitCode);
+    }
+
+    // ---- busy or idle: CPU time in debug_status ----
+
+    [Fact]
+    public async Task Debug_status_reports_the_debuggees_cpu_time_and_when_it_was_read()
+    {
+        var (mgr, engines) = NewManager();
+        await mgr.LaunchAsync(new LaunchRequest("a.dll"));
+        engines[0].Pid = Environment.ProcessId; // a process that exists and has used CPU: this one
+
+        var before = DateTimeOffset.UtcNow;
+        var status = LifecycleTools.DebugStatus(mgr);
+
+        Assert.NotNull(status.CpuTimeMs);
+        Assert.True(status.CpuTimeMs > 0);
+        Assert.InRange(status.ReadAt!.Value, before, DateTimeOffset.UtcNow);
+        Assert.Null(mgr.List().Single().CpuTimeMs); // list_sessions does not read the process
+    }
+
+    [Fact]
+    public async Task Debug_status_reports_no_cpu_time_once_the_debuggee_has_exited()
+    {
+        var (mgr, engines) = NewManager();
+        await mgr.LaunchAsync(new LaunchRequest("a.dll"));
+        engines[0].Pid = Environment.ProcessId; // still alive: an exited debuggee's pid may name another process
+        engines[0].RaiseExited(0);
+
+        var status = LifecycleTools.DebugStatus(mgr);
+
+        Assert.Null(status.CpuTimeMs);
+        Assert.NotNull(status.ReadAt);
     }
 
     // ---- exit code ----
@@ -165,6 +220,7 @@ public class SessionOutputAndStopTests
         Assert.Same(env, engines[1].LastLaunch!.Env);
         var s = mgr.Resolve(info.SessionId);
         Assert.Equal("", s.GetOutput(100).Text);
+        Assert.Null(s.GetOutput(100).LastOutputAt); // the first run's output time went with its text
         Assert.Null(s.ExitCode);
         Assert.True(engines[0].LastTerminateDebuggee); // restart kills the old debuggee
     }

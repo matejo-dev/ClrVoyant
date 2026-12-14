@@ -279,6 +279,21 @@ public class McpToolSurfaceTests
             var all = Json(await Call(run, "get_output"));
             Assert.Equal("hello from the debuggee\n", all.GetProperty("text").GetString());
             Assert.False(all.GetProperty("truncated").GetBoolean());
+            // Both times travel as UTC timestamps; the read comes after the output it reports.
+            var lastOutputAt = all.GetProperty("lastOutputAt").GetDateTimeOffset();
+            var readAt = all.GetProperty("readAt").GetDateTimeOffset();
+            Assert.Equal(TimeSpan.Zero, readAt.Offset);
+            Assert.True(readAt >= lastOutputAt);
+
+            // debug_status carries the CPU time of the debuggee (here: this process) and its read time.
+            engines.Engines[0].Pid = Environment.ProcessId;
+            var status = Json(await Call(run, "debug_status"));
+            Assert.True(status.GetProperty("cpuTimeMs").GetInt64() > 0);
+            Assert.True(status.GetProperty("readAt").GetDateTimeOffset() >= readAt);
+            // list_sessions does not read the process: the fields stay off the wire.
+            var listed = Json(await Call(run, "list_sessions"))[0];
+            Assert.False(listed.TryGetProperty("cpuTimeMs", out _));
+            Assert.False(listed.TryGetProperty("readAt", out _));
 
             // maxChars keeps the most recent characters and says it cut.
             var tail = Json(await Call(run, "get_output", ("maxChars", 4)));
