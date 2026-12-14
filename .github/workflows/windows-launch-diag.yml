@@ -1,0 +1,69 @@
+name: Windows launch diagnostics on the fix (do not merge)
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    name: suite x4 with a DAP trace (shard ${{ matrix.shard }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            9.0.x
+            8.0.x
+      - name: Install dotnet-stack (stacks of the test host while its thread pool is stuck)
+        shell: pwsh
+        run: |
+          dotnet tool install -g dotnet-stack
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -FilePath $env:GITHUB_PATH
+      - name: Cache netcoredbg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/netcoredbg
+          key: netcoredbg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Build.props') }}
+      # The same command as the CI Test step, repeated. Iteration 1 runs on a fresh runner, as CI
+      # does (no runtime started yet); later iterations run warm. Each iteration keeps its own
+      # trace folder and TRX.
+      - name: Suite, repeated, with the DAP trace on
+        shell: pwsh
+        env:
+          CLRVOYANT_PACKAGING_TESTS: '1'
+          CLRVOYANT_REQUIRE_TARGET_RUNTIMES: '1'
+        run: |
+          foreach ($i in 1..4) {
+            New-Item -ItemType Directory -Force "diag/iter$i" | Out-Null
+            $env:CLRVOYANT_DIAG_TRACE_DIR = "$PWD/diag/iter$i/trace"
+            dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release `
+              --settings coverlet.runsettings --collect:"XPlat Code Coverage" `
+              --logger "trx;LogFileName=test-results.trx" --results-directory "diag/iter$i/results" `
+              --blame-hang-timeout 10m --blame-hang-dump-type none *> "diag/iter$i/test.log"
+            "iteration $i rc=$LASTEXITCODE"
+            Select-String -Path "diag/iter$i/test.log" -Pattern '^\s+Failed |Passed!|Failed!' | ForEach-Object { $_.Line }
+          }
+          exit 0
+      - name: Upload traces
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-launch-diag-${{ matrix.shard }}
+          path: |
+            diag/**/trace/**
+            diag/**/pool.log
+            diag/**/stacks-*.txt
+            diag/**/test.log
+            diag/**/*.trx
+          retention-days: 7
