@@ -7,14 +7,10 @@ permissions:
   contents: read
 
 jobs:
-  loop:
+  suite:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 40
-    name: launch loop (${{ matrix.variant }})
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [current-net10, v040-net10, current-net9, current-net10-tc-off, no-debugger]
+    timeout-minutes: 60
+    name: integration suite x6 with tiered compilation off for debuggees
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,47 +23,15 @@ jobs:
             8.0.x
       - name: Build
         run: dotnet build tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release
-      - name: Launch loop
+      - name: Integration suite, repeated
         env:
-          VARIANT: ${{ matrix.variant }}
+          CLRVOYANT_REQUIRE_TARGET_RUNTIMES: '1'
           VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
         run: |
           set +e
-          D="$RUNNER_TEMP/diag"; mkdir -p "$D"
-          sample="$PWD/samples/SampleApp/bin/Release/net10.0/SampleApp.dll"
-          case "$VARIANT" in
-            current-net9) sample="$PWD/samples/SampleApp/bin/Release/net9.0/SampleApp.dll" ;;
-            current-net10-tc-off) export DOTNET_TieredCompilation=0 ;;
-            v040-net10)
-              # The sample as released in 0.4.0, before the GetterProbe and PriceCache additions.
-              git fetch -q --depth=1 origin 95ba826571baebf810dfd6ca4bae13879054fe0e
-              git worktree add -q "$RUNNER_TEMP/old" FETCH_HEAD
-              dotnet build "$RUNNER_TEMP/old/samples/SampleApp/SampleApp.csproj" -c Release -f net10.0 | tail -2
-              sample="$RUNNER_TEMP/old/samples/SampleApp/bin/Release/net10.0/SampleApp.dll" ;;
-          esac
-          ls -la "$sample"
-          if [ "$VARIANT" = no-debugger ]; then
-            died=0
-            for i in $(seq 1 300); do
-              timeout 2 dotnet "$sample" > "$D/run.txt" 2>&1; rc=$?
-              if ! grep -q "SampleApp PID=" "$D/run.txt"; then died=$((died+1)); echo "run $i rc=$rc died"; head -5 "$D/run.txt"; fi
-            done
-            echo "TOTAL runs=300 died_early=$died"
-            exit 0
-          fi
-          export CLRVOYANT_DIAG_LAUNCH_LOOP="$D/loop.txt" CLRVOYANT_DIAG_LAUNCHES=200 CLRVOYANT_DIAG_SAMPLE="$sample"
-          which strace || sudo apt-get install -y strace
-          strace -f -qq -tt -o "$D/strace.txt" -e trace=execve,exit_group -e signal=SIGSEGV,SIGKILL,SIGABRT \
+          for i in 1 2 3 4 5 6; do
             dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build \
-            --filter FullyQualifiedName~LaunchLoopDiagTests > "$D/test.log" 2>&1
-          tail -2 "$D/test.log"
-          grep "died=True" "$D/loop.txt" | head -20
-          tail -1 "$D/loop.txt"
-          echo "SIGSEGV kills: $(grep -c 'killed by SIGSEGV' "$D/strace.txt") lines; SEGV_ACCERR faults: $(grep -c 'SEGV_ACCERR' "$D/strace.txt")"
+              --filter "FullyQualifiedName~Integration&FullyQualifiedName!~LaunchLoopDiagTests" > "iter$i.log" 2>&1
+            echo "iteration $i rc=$?"; grep -E "Failed ClrVoyant|Passed!|Failed!" "iter$i.log"
+          done
           exit 0
-      - name: Upload
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: loop-${{ matrix.variant }}
-          path: ${{ runner.temp }}/diag
