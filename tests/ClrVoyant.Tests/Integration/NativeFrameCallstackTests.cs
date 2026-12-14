@@ -26,7 +26,7 @@ public sealed class NativeFrameCallstackTests
             var bp = await BreakpointTools.SetBreakpoint(mgr, TestPaths.WinFormsAppSrc, content: "int loadMarker = 42;");
 
             var outcome = await ExecutionTools.Continue(mgr, null, 30000);
-            Assert.Equal(SessionState.Stopped, outcome.State);
+            StopAssert.Stopped(mgr, outcome);
             // The stop is enriched from the top stack frame, so it carries a location
             // only if the stack walk itself succeeds.
             Assert.Equal(bp.Line, outcome.Stop!.Line);

@@ -26,7 +26,7 @@ public sealed class TargetRuntimeTests
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
 
             var stop = await ExecutionTools.Continue(mgr, null, 30000);
-            Assert.Equal(SessionState.Stopped, stop.State);
+            StopAssert.Stopped(mgr, stop);
             Assert.Equal(TestPaths.BreakpointLine, stop.Stop!.Line);
 
             var frames = await InspectionTools.GetCallstack(mgr, null, 0, 20);
@@ -54,7 +54,7 @@ public sealed class TargetRuntimeTests
             await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
             var stop = await ExecutionTools.Continue(mgr, null, 30000);
-            Assert.Equal(SessionState.Stopped, stop.State);
+            StopAssert.Stopped(mgr, stop);
 
             // Task enumeration with status and the owning async method.
             var tasksPage = await TaskTools.ListTasks(mgr, inspector);
@@ -108,7 +108,7 @@ public sealed class TargetRuntimeTests
         {
             await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
-            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 30000)).State);
+            StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 30000));
 
             var tasks = (await TaskTools.ListTasks(mgr, inspector)).Items;
             var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;

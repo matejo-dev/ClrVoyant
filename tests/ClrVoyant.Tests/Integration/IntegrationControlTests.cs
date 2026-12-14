@@ -47,7 +47,7 @@ public class IntegrationControlTests
             // The proof is the HIT: function breakpoints bind lazily (when the module
             // loads), so the running target should stop inside Compute, no line given.
             var outcome = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, outcome.State);
+            StopAssert.Stopped(mgr, outcome);
 
             var stack = await InspectionTools.GetCallstack(mgr, null, 0, 5);
             Assert.Contains(stack, f => f.Function.Contains("Compute", StringComparison.OrdinalIgnoreCase));
@@ -65,7 +65,7 @@ public class IntegrationControlTests
         try
         {
             var outcome = await ExecutionTools.StepOver(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, outcome.State);
+            StopAssert.Stopped(mgr, outcome);
             Assert.Equal("step", outcome.Stop!.Reason);
             Assert.True(outcome.Stop!.Line > TestPaths.BreakpointLine);
         }
@@ -101,7 +101,7 @@ public class IntegrationControlTests
 
             await BreakpointTools.SetExceptionBreakpoints(mgr, new[] { "all" });
             var outcome = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, outcome.State);
+            StopAssert.Stopped(mgr, outcome);
 
             var info = await InspectionTools.GetExceptionInfo(mgr, null);
             Assert.NotNull(info);
@@ -285,7 +285,7 @@ public class IntegrationControlTests
             Assert.Equal(first, task.StopId);
 
             var next = await ExecutionTools.Continue(mgr, null, 20000);
-            Assert.Equal(SessionState.Stopped, next.State);
+            StopAssert.Stopped(mgr, next);
             Assert.NotEqual(first, next.Stop!.StopId);
 
             // The new stop issues its own references first, as an agent would.
