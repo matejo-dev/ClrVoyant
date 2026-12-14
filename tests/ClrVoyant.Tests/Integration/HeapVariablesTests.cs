@@ -25,7 +25,7 @@ public sealed class HeapVariablesTests
         {
             await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
-            Assert.Equal(SessionState.Stopped, (await ExecutionTools.Continue(mgr, null, 30000)).State);
+            StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 30000));
 
             await AssertPriceAsyncStateAsync(mgr, inspector);
         }
