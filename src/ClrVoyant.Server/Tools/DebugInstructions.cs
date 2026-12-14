@@ -64,6 +64,12 @@ public static class DebugInstructions
         - Breakpoints and locals need a PDB next to the .dll; Debug is the safest
           build, but an optimized (Release) build with a PDB also works.
         - evaluate() can mutate state (it runs getters/methods) — treat as dangerous.
+        - The async tools report what they read at one stop, and why a list is empty or a
+          chain ends (awaitingEmptyReason, noContinuationReason, chainEnd; "unknown" when it
+          could not be read). They do not prove more: a chain that comes back to a Task
+          already visited is not a deadlock by itself, a pending Task with no async method
+          behind it may still be completed by other code, and one stop cannot tell a slow
+          wait from one that never ends.
         - To debug unit tests use debug_test(testProject, testName?) — it runs
           'dotnet test' suspended and attaches in one step. Set breakpoints right
           after it returns; execution resumes and hits them.

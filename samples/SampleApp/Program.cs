@@ -24,6 +24,11 @@ var channel = Channel.CreateUnbounded<int>();
 roots.Add(channel);
 roots.Add(ReadOne(channel.Reader));
 
+// A ValueTask backed by a Task: what is awaited is that Task.
+var valueTaskSource = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+roots.Add(valueTaskSource);
+roots.Add(AwaitValueTask(valueTaskSource.Task));
+
 // Two Tasks awaiting each other: each one's continuation chain leads back to itself.
 var go = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 Task? first = null, second = null;
@@ -77,6 +82,8 @@ static async Task<int> AwaitForever(Task<int> gate) => await gate + 1;
 static async Task SlowWait() => await Task.Delay(TimeSpan.FromHours(1));
 
 static async Task<int> ReadOne(ChannelReader<int> reader) => await reader.ReadAsync();
+
+static async Task<int> AwaitValueTask(Task<int> task) => await new ValueTask<int>(task);
 
 static async Task AwaitOther(Func<Task> other, Task go)
 {

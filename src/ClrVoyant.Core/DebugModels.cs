@@ -73,7 +73,9 @@ public sealed record EvaluateResult(string Result, string Type, int VariablesRef
 public sealed record ExceptionInfo(string TypeName, string Description, string? Details);
 
 /// <summary>A managed Task discovered on the heap (read with ClrMD).
-/// <paramref name="StopId"/> is the stop whose heap it was read from: its
+/// <paramref name="AsyncMethod"/> is the method whose async state machine this Task is, when its
+/// name could be recovered; <paramref name="Continuation"/> is the type of what runs when it
+/// completes. <paramref name="StopId"/> is the stop whose heap it was read from: its
 /// <paramref name="Address"/> means this Task only at that stop.</summary>
 public sealed record TaskInfo(
     long TaskId,
@@ -85,10 +87,15 @@ public sealed record TaskInfo(
     long StopId);
 
 /// <summary>A node in the async await/continuation graph.
-/// <paramref name="Awaiting"/> are the addresses of Tasks this state machine is
-/// parked on; <paramref name="ContinuationAddress"/> is the Task resumed when
-/// this one completes. <paramref name="StopId"/> is the stop whose heap it was read
-/// from: the addresses mean these Tasks only at that stop.</summary>
+/// <paramref name="Awaiting"/> are the addresses of Tasks this state machine is parked on; when it
+/// is empty, <paramref name="AwaitingEmptyReason"/> says why (one of <see cref="WaitReasons"/>),
+/// with <paramref name="AwaiterType"/> and <paramref name="AwaitedObjectType"/> when the awaiter
+/// holds something other than a Task. <paramref name="ContinuationAddress"/> is the Task resumed
+/// when this one completes; when it is absent, <paramref name="NoContinuationReason"/> says why,
+/// with <paramref name="ContinuationType"/> when the continuation is not a Task.
+/// <paramref name="StopId"/> is the stop whose heap it was read from: the addresses mean these
+/// Tasks only at that stop. <paramref name="ChainEnd"/> is set on the last node of an async call
+/// stack only: why the walk stopped there.</summary>
 public sealed record AsyncNode(
     string Address,
     string Status,
@@ -96,4 +103,48 @@ public sealed record AsyncNode(
     string TypeName,
     IReadOnlyList<string> Awaiting,
     string? ContinuationAddress,
-    long StopId);
+    long StopId,
+    string? AwaitingEmptyReason,
+    string? AwaiterType,
+    string? AwaitedObjectType,
+    string? NoContinuationReason,
+    string? ContinuationType,
+    string? ChainEnd = null);
+
+/// <summary>
+/// The closed set of reasons the async tools give for what they did not find. A reason other
+/// than <see cref="Unknown"/> is given only when the data that shows it was read: anything
+/// that could not be read is <see cref="Unknown"/>, never an empty list on its own.
+/// </summary>
+public static class WaitReasons
+{
+    // Why `awaiting` is empty.
+
+    /// <summary>The state machine was read and is not suspended at an await: it is running,
+    /// has not started, or has finished.</summary>
+    public const string NotSuspended = "notSuspended";
+    /// <summary>Suspended at an await whose awaiter holds no Task (a ValueTask backed by
+    /// another object, or a custom awaiter).</summary>
+    public const string AwaiterHoldsNoTask = "awaiterHoldsNoTask";
+    /// <summary>The Task is not an async method's state machine (a TaskCompletionSource's Task,
+    /// a Task.Delay, a WhenAll, ...): it awaits nothing itself.</summary>
+    public const string NotAStateMachine = "notAStateMachine";
+
+    // Why `continuationAddress` is absent (and, as chainEnd, why an async call stack ends).
+
+    /// <summary>Nothing is registered to run when the Task completes.</summary>
+    public const string None = "none";
+    /// <summary>What runs on completion is not a Task, for example a thread blocked in
+    /// Wait or GetResult, or a callback.</summary>
+    public const string NotATask = "notATask";
+    /// <summary>Several continuations are registered.</summary>
+    public const string Several = "several";
+    /// <summary>The Task has completed: its continuations have already been run.</summary>
+    public const string Completed = "completed";
+
+    /// <summary>As chainEnd only: the next Task is already in the chain.</summary>
+    public const string AlreadyVisited = "alreadyVisited";
+
+    /// <summary>The data could not be read, so nothing is claimed.</summary>
+    public const string Unknown = "unknown";
+}

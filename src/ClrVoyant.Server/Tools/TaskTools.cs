@@ -15,7 +15,7 @@ namespace ClrVoyant.Server.Tools;
 public static class TaskTools
 {
     [McpServerTool(Name = "list_tasks", Title = "List managed Tasks", ReadOnly = true, OpenWorld = false)]
-    [Description("Enumerate the managed Tasks on the heap of a stopped target (the 'Tasks window' equivalent), with status and async method. Optionally filter by status (e.g. 'WaitingForActivation', 'Running', 'Faulted'). Returns a page { items, total, truncated, nextOffset }: at most 'max' tasks (total counts every match); when truncated, repeat with offset=nextOffset, or narrow with 'status'.")]
+    [Description("Enumerate the managed Tasks on the heap of a stopped target (the 'Tasks window' equivalent), with status, the async method whose state machine the Task is (absent for other Tasks and for async lambdas), and the type of its continuation. Optionally filter by status (e.g. 'WaitingForActivation', 'Running', 'Faulted'). Returns a page { items, total, truncated, nextOffset }: at most 'max' tasks (total counts every match); when truncated, repeat with offset=nextOffset, or narrow with 'status'.")]
     public static Task<Page<TaskInfo>> ListTasks(
         SessionManager sessions,
         TaskInspector inspector,
@@ -43,7 +43,7 @@ public static class TaskTools
     }
 
     [McpServerTool(Name = "get_async_graph", Title = "Get the async await/continuation graph", ReadOnly = true, OpenWorld = false)]
-    [Description("Reconstruct the async await/continuation graph of a stopped target: for each async Task, which Tasks it is awaiting and which Task it continues into. Use addresses to correlate with list_tasks/get_task. Returns a page { items, total, truncated, nextOffset }: at most 'max' nodes; when truncated, repeat with offset=nextOffset.")]
+    [Description("Reconstruct the async await/continuation graph of a stopped target: every async state machine, and every other Task that something async waits on, with the Tasks it is awaiting and the Task it continues into. When 'awaiting' is empty, 'awaitingEmptyReason' says why: notSuspended (running, not started or finished), awaiterHoldsNoTask (with awaiterType and awaitedObjectType, e.g. a ValueTask from a channel), notAStateMachine, or unknown (could not be read). When 'continuationAddress' is absent, 'noContinuationReason' says why: none, notATask (with continuationType, e.g. a thread blocked in Wait), several, completed, or unknown. These are observations at one stop, not verdicts: nothing here says a wait is stuck. Use addresses to correlate with list_tasks/get_task. Returns a page { items, total, truncated, nextOffset }: at most 'max' nodes; when truncated, repeat with offset=nextOffset.")]
     public static Task<Page<AsyncNode>> GetAsyncGraph(
         SessionManager sessions,
         TaskInspector inspector,
@@ -55,7 +55,7 @@ public static class TaskTools
             (pid, stopId) => inspector.BuildAsyncGraph(pid, stopId, offset, max, cancellationToken));
 
     [McpServerTool(Name = "get_async_callstack", Title = "Get the logical async call stack", ReadOnly = true, OpenWorld = false)]
-    [Description("Follow continuation links from a starting Task address (from list_tasks) to produce the logical async call stack — the chain of async methods that resume one after another. An address names a Task only at the stop it was read at: pass that stop's 'stopId' so a stale address is refused instead of read.")]
+    [Description("Follow continuation links from a starting Task address (from list_tasks) to produce the logical async call stack — the chain of async methods that resume one after another. Nodes are as in get_async_graph; the last one has 'chainEnd', why the walk stopped there: one of the noContinuationReason values, or alreadyVisited when the next Task is already in the chain (a loop of continuations, which is not by itself a deadlock). An address that is not a Task gives an empty array. An address names a Task only at the stop it was read at: pass that stop's 'stopId' so a stale address is refused instead of read.")]
     public static Task<IReadOnlyList<AsyncNode>> GetAsyncCallstack(
         SessionManager sessions,
         TaskInspector inspector,

@@ -71,10 +71,12 @@ public sealed class OptimizedBuildTests
             var graph = (await TaskTools.GetAsyncGraph(mgr, inspector)).Items;
             AsyncNode Node(string marker) => Assert.Single(graph, n => n.TypeName.Contains(marker, StringComparison.Ordinal));
 
-            Assert.Empty(Node("<<Main>$>d__").Awaiting);
+            Assert.Equal(WaitReasons.NotSuspended, Node("<<Main>$>d__").AwaitingEmptyReason);
             Assert.Single(Node("g__SlowWait|").Awaiting);
-            Assert.Empty(Node("g__ReadOne|").Awaiting);
+            Assert.Equal(WaitReasons.AwaiterHoldsNoTask, Node("g__ReadOne|").AwaitingEmptyReason);
             Assert.All(graph.Where(n => n.TypeName.Contains("g__AwaitOther|", StringComparison.Ordinal)), n => Assert.Single(n.Awaiting));
+            // Never a bare empty list: every node either awaits a Task or says why not.
+            Assert.All(graph, n => Assert.True(n.Awaiting.Count > 0 || n.AwaitingEmptyReason is not null, n.Address));
         }
         finally
         {
