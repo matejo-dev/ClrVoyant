@@ -64,7 +64,7 @@ public static class LifecycleTools
     }
 
     [McpServerTool(Name = "debug_status", Title = "Get a debug session's state", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the current state of a debug session (starting/running/stopped/exited) and, when stopped, the current location.")]
+    [Description("Get the current state of a debug session (starting/running/stopped/exited) and, when stopped, the current stop: location and stopId.")]
     public static SessionInfo DebugStatus(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null)
@@ -99,7 +99,7 @@ public static class LifecycleTools
         => sessions.RestartAsync(sessionId, cancellationToken);
 
     [McpServerTool(Name = "list_sessions", Title = "List debug sessions", ReadOnly = true, OpenWorld = false)]
-    [Description("List all debug sessions with their pid, state and last stop.")]
+    [Description("List all debug sessions with their pid, state and, for a stopped one, its current stop (with its stopId).")]
     public static IReadOnlyList<SessionInfo> ListSessions(SessionManager sessions)
         => sessions.List();
 }

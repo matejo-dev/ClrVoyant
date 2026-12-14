@@ -18,7 +18,7 @@ decisions themselves, not reconstructed long after.
 | [0002](0002-two-engines-one-contract.md) | Two engines (netcoredbg + ClrMD) behind one IDE-neutral contract | Accepted | 2026-06-03 |
 | [0003](0003-modern-dotnet-only.md) | Modern .NET only (8/9/10); drop .NET Framework | Accepted (updated 2026-11-25) | 2026-06-03 |
 | [0004](0004-wait-based-execution-model.md) | Wait-based execution model | Accepted (updated 2026-11-25) | 2026-06-03 |
-| [0005](0005-multi-session-from-the-start.md) | Multi-session from the start | Accepted (updated 2026-11-25) | 2026-06-03 |
+| [0005](0005-multi-session-from-the-start.md) | Multi-session from the start | Accepted (updated 2026-11-25, 2026-12-14) | 2026-06-03 |
 | [0006](0006-bundle-netcoredbg.md) | Bundle netcoredbg rather than depend on vsdbg/PATH | Accepted (updated 2026-06-05, 2026-11-25) | 2026-06-03 |
 | [0007](0007-child-process-auto-attach.md) | Tiered child-process auto-attach | Accepted (updated 2026-11-25) | 2026-06-03 |
 | [0008](0008-cross-os-heap-read.md) | Cross-OS heap read (Windows snapshot vs Linux passive) | Accepted | 2026-06-04 |

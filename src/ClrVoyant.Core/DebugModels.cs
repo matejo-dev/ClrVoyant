@@ -72,23 +72,28 @@ public sealed record EvaluateResult(string Result, string Type, int VariablesRef
 
 public sealed record ExceptionInfo(string TypeName, string Description, string? Details);
 
-/// <summary>A managed Task discovered on the heap (read with ClrMD).</summary>
+/// <summary>A managed Task discovered on the heap (read with ClrMD).
+/// <paramref name="StopId"/> is the stop whose heap it was read from: its
+/// <paramref name="Address"/> means this Task only at that stop.</summary>
 public sealed record TaskInfo(
     long TaskId,
     string Address,
     string Status,
     string TypeName,
     string? AsyncMethod,
-    string? Continuation);
+    string? Continuation,
+    long StopId);
 
 /// <summary>A node in the async await/continuation graph.
 /// <paramref name="Awaiting"/> are the addresses of Tasks this state machine is
 /// parked on; <paramref name="ContinuationAddress"/> is the Task resumed when
-/// this one completes.</summary>
+/// this one completes. <paramref name="StopId"/> is the stop whose heap it was read
+/// from: the addresses mean these Tasks only at that stop.</summary>
 public sealed record AsyncNode(
     string Address,
     string Status,
     string? AsyncMethod,
     string TypeName,
     IReadOnlyList<string> Awaiting,
-    string? ContinuationAddress);
+    string? ContinuationAddress,
+    long StopId);

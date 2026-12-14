@@ -21,7 +21,9 @@ public class SessionTests
         Assert.Equal("Enriched.cs", outcome.Stop!.File);
         Assert.Equal(42, outcome.Stop!.Line);
         Assert.Equal("breakpoint", outcome.Stop!.Reason);
-        Assert.Equal(1, s.StopId);
+        // The stop is named, and enrichment keeps the name.
+        Assert.True(s.StopId > 0);
+        Assert.Equal(s.StopId, outcome.Stop!.StopId);
     }
 
     [Fact]
@@ -146,7 +148,9 @@ public class SessionTests
         Assert.NotNull(captured);
         Assert.Equal("s1", captured!.SessionId);
         Assert.Equal(7, s.LastStop!.Line);
-        Assert.Equal(1, s.StopId);
+        Assert.True(s.StopId > 0);
+        Assert.Equal(s.StopId, captured.Stop!.StopId);
+        Assert.Equal(s.StopId, s.LastStop.StopId);
     }
 
     [Fact]
@@ -316,11 +320,12 @@ public class SessionTests
     [Fact]
     public async Task Variables_are_requested_as_a_window_with_one_lookahead_item()
     {
-        var fake = new FakeDebugEngine { State = SessionState.Stopped };
+        var fake = new FakeDebugEngine();
         for (int i = 0; i < 12; i++) fake.Variables.Add(new Variable($"v{i}", "0", "int", 0)); // 13 in all with the default one
         var s = NewSession(fake);
+        int locals = await LocalsAtAStopAsync(s, fake);
 
-        var page = await s.GetVariablesAsync(5, offset: 4, max: 5);
+        var page = await s.GetVariablesAsync(locals, offset: 4, max: 5);
 
         Assert.Equal([(4, 6)], fake.VariablesRequests); // start=offset, count=max+1: never "everything"
         Assert.Equal(["v3", "v4", "v5", "v6", "v7"], page.Items.Select(v => v.Name));
@@ -328,9 +333,170 @@ public class SessionTests
         Assert.Equal(9, page.NextOffset);
         Assert.Null(page.Total);
 
-        var last = await s.GetVariablesAsync(5, offset: 9, max: 5);
+        var last = await s.GetVariablesAsync(locals, offset: 9, max: 5);
         Assert.Equal(["v8", "v9", "v10", "v11"], last.Items.Select(v => v.Name));
         Assert.False(last.Truncated);
+    }
+
+    // ---- every stop is named, and what a stop hands out is valid at that stop only ----
+
+    // Stops the session and returns the reference of its Locals, obtained the way a caller does.
+    static async Task<int> LocalsAtAStopAsync(Session s, FakeDebugEngine fake)
+    {
+        fake.RaiseStopped(new("F.cs", 1, "breakpoint", 1));
+        int frame = (await s.GetStackTraceAsync(null, 0, 1))[0].Id;
+        return (await s.GetScopesAsync(frame))[0].VariablesReference;
+    }
+
+    [Fact]
+    public async Task Every_stop_gets_a_new_id_and_two_sessions_never_share_one()
+    {
+        var fake1 = new FakeDebugEngine();
+        var fake2 = new FakeDebugEngine();
+        var s1 = NewSession(fake1, "s1");
+        var s2 = NewSession(fake2, "s2");
+
+        fake1.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        long first = s1.StopId;
+        fake2.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        var again = await s1.ContinueAsync(null, TimeSpan.FromSeconds(2));
+
+        Assert.NotEqual(first, again.Stop!.StopId);
+        Assert.Equal(s1.StopId, again.Stop.StopId);
+        // Each session counted one or two stops, but their numbers do not collide.
+        Assert.DoesNotContain(s2.StopId, new[] { first, s1.StopId });
+    }
+
+    [Fact]
+    public async Task The_stop_is_shown_only_while_the_session_is_stopped()
+    {
+        var fake = new FakeDebugEngine { State = SessionState.Running, StopOnResume = null };
+        var s = NewSession(fake);
+        Assert.Null(s.ToInfo().Stop); // never stopped: no stop, so no stop id either
+
+        fake.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        Assert.Equal(s.StopId, s.ToInfo().Stop!.StopId);
+
+        Assert.Equal(SessionState.Running, (await s.ContinueAsync(null, TimeSpan.FromMilliseconds(50))).State);
+        Assert.Null(s.ToInfo().Stop); // resumed: the earlier stop must not look current
+
+        fake.RaiseExited(0);
+        Assert.Null(s.ToInfo().Stop);
+    }
+
+    [Fact]
+    public async Task A_restart_invalidates_the_stop_and_everything_it_handed_out()
+    {
+        var fake = new FakeDebugEngine();
+        var s = NewSession(fake);
+        int locals = await LocalsAtAStopAsync(s, fake);
+        long before = s.StopId;
+
+        var replacement = new FakeDebugEngine();
+        await s.RestartAsync(new LaunchRequest("a.dll"), replacement);
+
+        Assert.NotEqual(before, s.StopId);
+        Assert.Null(s.ToInfo().Stop);
+        replacement.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        Assert.NotEqual(before, s.StopId);
+        // The new run's debugger hands out the same numbers again; the old reference is not one of them.
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => s.GetVariablesAsync(locals, 0, 10));
+        Assert.Contains($"variablesReference {locals} was not returned at the current stop of session 's1'", ex.Message);
+        Assert.Empty(replacement.VariablesReferences);
+    }
+
+    // netcoredbg restarts variablesReference at 1 on every stop: once the new stop has issued the
+    // same number, an old reference would silently read the new stop's variables.
+    [Fact]
+    public async Task A_variables_reference_from_an_earlier_stop_is_refused_although_the_debugger_reuses_its_number()
+    {
+        var fake = new FakeDebugEngine();
+        var s = NewSession(fake);
+        int earlier = await LocalsAtAStopAsync(s, fake);
+        int current = await LocalsAtAStopAsync(s, fake); // the debugger answered 100 both times
+
+        Assert.NotEqual(earlier, current);
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => s.GetVariablesAsync(earlier, 0, 10));
+        Assert.Equal(
+            $"variablesReference {earlier} was not returned at the current stop of session 's1' (stop {s.StopId}): references are valid only at the stop that returned them; call get_scopes again (or get_variables on the parent).",
+            ex.Message);
+
+        Assert.Single((await s.GetVariablesAsync(current, 0, 10)).Items);
+        Assert.Equal([100], fake.VariablesReferences); // the debugger got its own number, once, for the current reference
+    }
+
+    [Fact]
+    public async Task A_frame_id_from_an_earlier_stop_is_refused_by_scopes_and_evaluate()
+    {
+        var fake = new FakeDebugEngine();
+        var s = NewSession(fake);
+        fake.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        int earlier = (await s.GetStackTraceAsync(null, 0, 1))[0].Id;
+        fake.RaiseStopped(new("a.cs", 1, "breakpoint", 1));
+        int current = (await s.GetStackTraceAsync(null, 0, 1))[0].Id; // the debugger answered frame 0 both times
+
+        Assert.NotEqual(earlier, current);
+        var scopes = await Assert.ThrowsAsync<ArgumentException>(() => s.GetScopesAsync(earlier));
+        Assert.Contains("frame ids are valid only at the stop that returned them; call get_callstack again", scopes.Message);
+        await Assert.ThrowsAsync<ArgumentException>(() => s.EvaluateAsync("x", earlier, null));
+
+        await s.GetScopesAsync(current);
+        await s.EvaluateAsync("x", current, null);
+        await s.EvaluateAsync("x", null, null); // no frame: the debugger's top frame
+        Assert.Equal([0], fake.ScopesFrameIds);
+        Assert.Equal([0, null], fake.EvaluateFrameIds);
+    }
+
+    [Fact]
+    public async Task A_reference_from_another_session_is_refused()
+    {
+        var fake1 = new FakeDebugEngine();
+        var fake2 = new FakeDebugEngine();
+        var s1 = NewSession(fake1, "s1");
+        var s2 = NewSession(fake2, "s2");
+        int fromS1 = await LocalsAtAStopAsync(s1, fake1);
+        await LocalsAtAStopAsync(s2, fake2); // s2's debugger issued the very same number, 100
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => s2.GetVariablesAsync(fromS1, 0, 10));
+        Assert.Contains("session 's2'", ex.Message);
+    }
+
+    [Fact]
+    public async Task Within_a_stop_a_reference_keeps_its_number_and_zero_still_means_no_children()
+    {
+        var fake = new FakeDebugEngine();
+        fake.Variables.Add(new Variable("child", "{...}", "Obj", 100));
+        var s = NewSession(fake);
+        int locals = await LocalsAtAStopAsync(s, fake);
+        int frame = (await s.GetStackTraceAsync(null, 0, 1))[0].Id;
+
+        Assert.Equal(locals, (await s.GetScopesAsync(frame))[0].VariablesReference);
+        var vars = (await s.GetVariablesAsync(locals, 0, 10)).Items;
+        Assert.Equal(0, vars[0].VariablesReference);          // a leaf stays a leaf
+        Assert.Equal(locals, vars[1].VariablesReference);     // the same debugger reference, the same number
+
+        fake.EvaluateReference = 0;
+        Assert.Equal(0, (await s.EvaluateAsync("1", null, null)).VariablesReference);
+        fake.EvaluateReference = 7;
+        int expandable = (await s.EvaluateAsync("obj", null, null)).VariablesReference;
+        await s.GetVariablesAsync(expandable, 0, 10);
+        Assert.Equal(7, fake.VariablesReferences[^1]);
+    }
+
+    // 0 is the debugger's "nothing to expand", not a stale number: telling the caller to ask
+    // get_scopes again would only get it 0 again.
+    [Fact]
+    public async Task Expanding_reference_0_says_there_is_nothing_behind_it_without_asking_the_debugger()
+    {
+        var fake = new FakeDebugEngine();
+        var s = NewSession(fake);
+        await LocalsAtAStopAsync(s, fake);
+
+        var ex = await Assert.ThrowsAsync<ArgumentException>(() => s.GetVariablesAsync(0, 0, 10));
+        Assert.Equal(
+            "variablesReference 0 means the debugger reports nothing to expand there (no children for that scope or value); there is nothing to read with it.",
+            ex.Message);
+        Assert.Empty(fake.VariablesReferences);
     }
 
     [Fact]

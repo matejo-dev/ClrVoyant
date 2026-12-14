@@ -185,24 +185,42 @@ public sealed class FakeDebugEngine : IDebugEngine
         return new[] { TopFrame };
     }
 
+    /// <summary>The frame id each scopes request named, as the engine received it.</summary>
+    public List<int> ScopesFrameIds { get; } = new();
+
+    // The same reference at every stop, as netcoredbg does (it restarts its numbering on each stop).
     public Task<IReadOnlyList<Scope>> GetScopesAsync(int frameId, CancellationToken ct = default)
-        => Task.FromResult<IReadOnlyList<Scope>>(new[] { new Scope("Locals", 100) });
+    {
+        ScopesFrameIds.Add(frameId);
+        return Task.FromResult<IReadOnlyList<Scope>>(new[] { new Scope("Locals", 100) });
+    }
 
     /// <summary>The children every variablesReference expands to.</summary>
     public List<Variable> Variables { get; } = new() { new Variable("x", "1", "int", 0) };
     /// <summary>The (start, count) of each variables request, as the engine received them.</summary>
     public List<(int start, int count)> VariablesRequests { get; } = new();
+    /// <summary>The reference each variables request named, as the engine received it.</summary>
+    public List<int> VariablesReferences { get; } = new();
 
     // Honours start/count like a real DAP adapter (count 0 = all the rest).
     public Task<IReadOnlyList<Variable>> GetVariablesAsync(int variablesReference, int start, int count, CancellationToken ct = default)
     {
         VariablesRequests.Add((start, count));
+        VariablesReferences.Add(variablesReference);
         var window = Variables.Skip(start);
         return Task.FromResult<IReadOnlyList<Variable>>((count > 0 ? window.Take(count) : window).ToList());
     }
 
+    /// <summary>The frame id each evaluate request named (null = top frame), as the engine received it.</summary>
+    public List<int?> EvaluateFrameIds { get; } = new();
+    /// <summary>The variablesReference an evaluation result carries (0 = no children).</summary>
+    public int EvaluateReference { get; set; }
+
     public Task<EvaluateResult> EvaluateAsync(string expression, int? frameId, string? context, CancellationToken ct = default)
-        => Task.FromResult(new EvaluateResult("42", "int", 0));
+    {
+        EvaluateFrameIds.Add(frameId);
+        return Task.FromResult(new EvaluateResult("42", "int", EvaluateReference));
+    }
 
     public Task<ExceptionInfo?> GetExceptionInfoAsync(int threadId, CancellationToken ct = default)
         => Task.FromResult<ExceptionInfo?>(new ExceptionInfo("System.Exception", "boom", null));

@@ -266,6 +266,43 @@ public class IntegrationControlTests
             Assert.True(child.WaitForExit(15000), "the auto-attached child was left running after its session ended");
     }
 
+    // What the real debugger does with a reference kept from an earlier stop: netcoredbg restarts
+    // variablesReference at 1 on every stop, so once the new stop has issued the same number the
+    // old one would read the new stop's variables. The server must refuse it instead, and refuse a
+    // Task address whose named stop is not the current one.
+    [Fact]
+    public async Task Everything_handed_out_at_a_stop_is_refused_at_the_next_one()
+    {
+        using var inspector = new ClrVoyant.Inspection.TaskInspector();
+        var mgr = await StartStoppedAsync();
+        try
+        {
+            long first = LifecycleTools.DebugStatus(mgr).Stop!.StopId!.Value;
+            var frame = (await InspectionTools.GetCallstack(mgr, null, 0, 1))[0].Id;
+            int locals = (await InspectionTools.GetScopes(mgr, frame))[0].VariablesReference;
+            string n1 = (await InspectionTools.GetVariables(mgr, locals)).Items.Single(v => v.Name == "n").Value;
+            var task = (await TaskTools.ListTasks(mgr, inspector, status: "WaitingForActivation")).Items[0];
+            Assert.Equal(first, task.StopId);
+
+            var next = await ExecutionTools.Continue(mgr, null, 20000);
+            Assert.Equal(SessionState.Stopped, next.State);
+            Assert.NotEqual(first, next.Stop!.StopId);
+
+            // The new stop issues its own references first, as an agent would.
+            var newFrame = (await InspectionTools.GetCallstack(mgr, null, 0, 1))[0].Id;
+            int newLocals = (await InspectionTools.GetScopes(mgr, newFrame))[0].VariablesReference;
+            Assert.NotEqual(n1, (await InspectionTools.GetVariables(mgr, newLocals)).Items.Single(v => v.Name == "n").Value);
+
+            await Assert.ThrowsAsync<ArgumentException>(() => InspectionTools.GetVariables(mgr, locals));
+            await Assert.ThrowsAsync<ArgumentException>(() => InspectionTools.GetScopes(mgr, frame));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => TaskTools.GetTask(mgr, inspector, task.Address, stopId: first));
+            // Named with the current stop, or not named, the address is read as before.
+            var reread = await TaskTools.GetTask(mgr, inspector, task.Address, stopId: next.Stop.StopId);
+            Assert.Equal(next.Stop.StopId, reread!.StopId);
+        }
+        finally { await Cleanup(mgr); }
+    }
+
     static async Task Cleanup(SessionManager mgr)
     {
         foreach (var s in mgr.List())

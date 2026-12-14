@@ -67,9 +67,20 @@ public sealed class Session : IAsyncDisposable
     /// behind a test-debug session). Optional; null for ordinary sessions.</summary>
     public IAsyncDisposable? OwnedResource { get; set; }
 
-    /// <summary>Bumped on every stop; invalidates per-stop handles from prior stops.</summary>
+    // Stop ids and per-stop handles are numbered process-wide, never per session: a number taken
+    // from another session, or from before a restart, then cannot coincide with a current one.
+    static long s_lastStopId;
+    static int s_lastHandle;
+    static long NextStopId() => Interlocked.Increment(ref s_lastStopId);
+
+    /// <summary>The current stop's id: changes on every stop and on restart, and is unique
+    /// within the server process. Heap reads are cached per (pid, StopId), and every result read
+    /// at a stop carries it. 0 until the session first stops.</summary>
     public long StopId { get; private set; }
     public StopLocation? LastStop { get; private set; }
+
+    // The frame ids and variables references handed out at the current stop (see StopHandles).
+    StopHandles _handles = new();
 
     /// <summary>Raised for a stop, exit or lost debugger connection that no resume
     /// operation was waiting for. The <c>long</c> is <see cref="StopId"/> at that moment;
@@ -112,7 +123,13 @@ public sealed class Session : IAsyncDisposable
     public int? ExitCode { get { lock (_gate) return _exitCode; } }
     /// <summary>Why the debugger connection was lost, once the engine reported it.</summary>
     public string? FaultMessage { get { lock (_gate) return _faultMessage; } }
-    public SessionInfo ToInfo() => new(Id, Pid, State, LastStop, ExitCode);
+    /// <summary>The session as tools report it. The stop is shown only while stopped: after a
+    /// resume, an earlier stop (and its id) would look current.</summary>
+    public SessionInfo ToInfo()
+    {
+        var state = State;
+        return new(Id, Pid, state, state == SessionState.Stopped ? LastStop : null, ExitCode);
+    }
 
     /// <summary>The last <paramref name="maxChars"/> characters of the debuggee's captured output.</summary>
     public SessionOutput GetOutput(int maxChars)
@@ -128,7 +145,14 @@ public sealed class Session : IAsyncDisposable
     {
         long seq;
         TaskCompletionSource<StopOutcome>? waiter;
-        lock (_gate) { seq = ++StopId; LastStop = loc; waiter = TakeWaiterLocked(); }
+        lock (_gate)
+        {
+            seq = StopId = NextStopId();
+            loc = loc with { StopId = seq };
+            LastStop = loc;
+            _handles = new();
+            waiter = TakeWaiterLocked();
+        }
         Deliver(waiter, new StopOutcome(SessionState.Stopped, loc), new SessionStop(Id, loc), seq);
     }
 
@@ -449,10 +473,24 @@ public sealed class Session : IAsyncDisposable
     // --- Introspection (target must be stopped) ---
     public Task<IReadOnlyList<ThreadInfo>> GetThreadsAsync(CancellationToken ct = default)
     { EnsureStopped(); return Engine.GetThreadsAsync(ct); }
-    public Task<IReadOnlyList<StackFrame>> GetStackTraceAsync(int? threadId, int startFrame, int levels, CancellationToken ct = default)
-    { EnsureStopped(); return Engine.GetStackTraceAsync(ResolveThread(threadId), startFrame, levels, ct); }
-    public Task<IReadOnlyList<Scope>> GetScopesAsync(int frameId, CancellationToken ct = default)
-    { EnsureStopped(); return Engine.GetScopesAsync(frameId, ct); }
+    // Frame ids and variables references reach the caller as this session's own numbers, valid at
+    // the stop that issued them only (see StopHandles); the debugger's own numbers stay inside.
+
+    public async Task<IReadOnlyList<StackFrame>> GetStackTraceAsync(int? threadId, int startFrame, int levels, CancellationToken ct = default)
+    {
+        EnsureStopped();
+        var handles = CurrentHandles();
+        var frames = await Engine.GetStackTraceAsync(ResolveThread(threadId), startFrame, levels, ct);
+        return frames.Select(f => f with { Id = handles.Frames.Issue(f.Id) }).ToList();
+    }
+
+    public async Task<IReadOnlyList<Scope>> GetScopesAsync(int frameId, CancellationToken ct = default)
+    {
+        EnsureStopped();
+        var handles = CurrentHandles();
+        var scopes = await Engine.GetScopesAsync(handles.Frames.Resolve(frameId, this), ct);
+        return scopes.Select(s => s with { VariablesReference = handles.Variables.Issue(s.VariablesReference) }).ToList();
+    }
 
     /// <summary>One window of the children of a variablesReference. The engine is asked for the
     /// window itself (start/count) plus one lookahead item, never for everything, so a huge
@@ -461,11 +499,77 @@ public sealed class Session : IAsyncDisposable
     {
         Paging.Validate(offset, max);
         EnsureStopped();
-        var fetched = await Engine.GetVariablesAsync(variablesReference, offset, max + 1, ct);
-        return Page<Variable>.FromLookahead(fetched, offset, max);
+        var handles = CurrentHandles();
+        var fetched = await Engine.GetVariablesAsync(handles.Variables.Resolve(variablesReference, this), offset, max + 1, ct);
+        var ours = fetched.Select(v => v with { VariablesReference = handles.Variables.Issue(v.VariablesReference) }).ToList();
+        return Page<Variable>.FromLookahead(ours, offset, max);
     }
-    public Task<EvaluateResult> EvaluateAsync(string expression, int? frameId, string? context, CancellationToken ct = default)
-    { EnsureStopped(); return Engine.EvaluateAsync(expression, frameId, context, ct); }
+
+    public async Task<EvaluateResult> EvaluateAsync(string expression, int? frameId, string? context, CancellationToken ct = default)
+    {
+        EnsureStopped();
+        var handles = CurrentHandles();
+        int? engineFrame = frameId is int f ? handles.Frames.Resolve(f, this) : null;
+        var result = await Engine.EvaluateAsync(expression, engineFrame, context, ct);
+        return result with { VariablesReference = handles.Variables.Issue(result.VariablesReference) };
+    }
+
+    StopHandles CurrentHandles() { lock (_gate) return _handles; }
+
+    /// <summary>
+    /// The frame ids and variables references handed out at one stop. The debugger's own numbers
+    /// are not safe to pass on: netcoredbg restarts variablesReference at 1 on every stop, so a
+    /// reference kept from an earlier stop names a variable of the CURRENT stop once that stop has
+    /// issued the same number, and the caller silently reads other values (measured on Windows with
+    /// netcoredbg 3.2.0). So the caller gets numbers that are never reused in the server process,
+    /// and each stop gets a fresh map: a number from an earlier stop, an earlier run or another
+    /// session is not in it, and is refused instead of being read. A request that was already under
+    /// way when the target moved on fills the map it started with, which is no longer the current one.
+    /// </summary>
+    sealed class StopHandles
+    {
+        public HandleMap Frames { get; } = new("frameId", zeroMeansNone: false,
+            "frame ids are valid only at the stop that returned them; call get_callstack again");
+        public HandleMap Variables { get; } = new("variablesReference", zeroMeansNone: true,
+            "references are valid only at the stop that returned them; call get_scopes again (or get_variables on the parent)");
+    }
+
+    sealed class HandleMap(string name, bool zeroMeansNone, string hint)
+    {
+        readonly object _lock = new();
+        readonly Dictionary<int, int> _toEngine = new();
+        readonly Dictionary<int, int> _toOurs = new();
+
+        /// <summary>Our number for one of the debugger's, the same one each time it comes back at this
+        /// stop. A variablesReference of 0 means "no children" in DAP and is passed through.</summary>
+        public int Issue(int engine)
+        {
+            if (zeroMeansNone && engine == 0) return 0;
+            lock (_lock)
+            {
+                if (_toOurs.TryGetValue(engine, out int ours)) return ours;
+                ours = Interlocked.Increment(ref s_lastHandle);
+                _toOurs[engine] = ours;
+                _toEngine[ours] = engine;
+                return ours;
+            }
+        }
+
+        /// <exception cref="ArgumentException"><paramref name="ours"/> was not issued at this stop.</exception>
+        public int Resolve(int ours, Session session)
+        {
+            // Not a stale number: the debugger said there is nothing behind it, and asking again
+            // would get 0 again. The debugger does not say why (no children, or none it can show).
+            if (zeroMeansNone && ours == 0)
+                throw new ArgumentException(
+                    $"{name} 0 means the debugger reports nothing to expand there (no children for that scope or value); there is nothing to read with it.");
+            lock (_lock)
+                if (_toEngine.TryGetValue(ours, out int engine)) return engine;
+            throw new ArgumentException(
+                $"{name} {ours} was not returned at the current stop of session '{session.Id}' (stop {session.StopId}): {hint}.");
+        }
+    }
+
     public Task<ExceptionInfo?> GetExceptionInfoAsync(int? threadId, CancellationToken ct = default)
     { EnsureStopped(); return Engine.GetExceptionInfoAsync(ResolveThread(threadId), ct); }
 
@@ -500,7 +604,7 @@ public sealed class Session : IAsyncDisposable
         // Invalidate any per-stop handles and abandon a pending waiter from the old run.
         lock (_gate)
         {
-            StopId++; LastStop = null; _exitCode = null; _faultMessage = null;
+            StopId = NextStopId(); LastStop = null; _handles = new(); _exitCode = null; _faultMessage = null;
             TakeWaiterLocked()?.TrySetResult(new StopOutcome(SessionState.Exited, null));
         }
         _output.Clear();

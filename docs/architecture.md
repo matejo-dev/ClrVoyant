@@ -101,9 +101,18 @@ that is disposed with it.
 ### Two identity spaces
 DAP handles (`frameId`, `variablesReference`) are invalidated on every resume;
 ClrMD addresses are valid within a heap read. Both are scoped to a stop: `Session`
-bumps a `StopId` on every stop, and the ClrMD read is cached per `(pid, StopId)`, so
-`list_tasks`, `get_async_graph` and `get_task` at one stop read the heap once. The
-cache entry of a process is dropped when that process is gone (`DebuggeeEnded`).
+gives every stop a new `StopId` (unique in the process, across sessions and restarts),
+and the ClrMD read is cached per `(pid, StopId)`, so `list_tasks`, `get_async_graph`
+and `get_task` at one stop read the heap once. The cache entry of a process is dropped
+when that process is gone (`DebuggeeEnded`).
+
+The DAP handles a caller sees are the session's own numbers, mapped to netcoredbg's in
+a table that each stop replaces: netcoredbg reuses its `variablesReference` numbers from
+one stop to the next, so passing them through would let an old reference read the new
+stop's variables. A number the current stop did not hand out is refused. Heap addresses
+are not numbers the server issues; every Task and node carries the `StopId` it was read
+at, and `get_task` / `get_async_callstack` refuse a named stop that is not the current
+one ([ADR-0005](adr/0005-multi-session-from-the-start.md), update of 2026-12-14).
 
 ### Breakpoint store
 DAP `setBreakpoints` replaces all breakpoints for a file, so `Session` keeps the desired

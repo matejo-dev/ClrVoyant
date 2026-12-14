@@ -158,7 +158,7 @@ public sealed class TaskInspector : IDisposable
                 catch { continue; } // not the real Task layout
                 string taskStatus = StatusOf(flags);
                 if (status is not null && !taskStatus.Equals(status, StringComparison.OrdinalIgnoreCase)) continue;
-                page.Add(() => ReadTask(obj, taskStatus));
+                page.Add(() => ReadTask(obj, taskStatus, stopId));
             }
             return page.Build();
         });
@@ -168,7 +168,7 @@ public sealed class TaskInspector : IDisposable
     public TaskInfo? GetTask(int pid, long stopId, ulong address, CancellationToken ct = default) => Read(pid, stopId, ct, runtime =>
     {
         var obj = runtime.Heap.GetObject(address);
-        return obj.Type is not null && IsTask(obj.Type) ? TryReadTask(obj) : null;
+        return obj.Type is not null && IsTask(obj.Type) ? TryReadTask(obj, stopId) : null;
     });
 
     /// <summary>One window of the async await/continuation graph: for each async-relevant
@@ -197,7 +197,7 @@ public sealed class TaskInspector : IDisposable
 
                 nodes.Add(new AsyncNode(
                     $"0x{obj.Address:x}", StatusOf(flags), asyncMethod, type,
-                    awaiting, contAddr == 0 ? null : $"0x{contAddr:x}"));
+                    awaiting, contAddr == 0 ? null : $"0x{contAddr:x}", stopId));
             }
             return nodes.Build();
         });
@@ -224,7 +224,7 @@ public sealed class TaskInspector : IDisposable
             ulong contAddr = ContinuationAddr(obj);
             chain.Add(new AsyncNode(
                 $"0x{cur:x}", StatusOf(flags), ExtractAsyncMethod(type), type,
-                ReadAwaiting(obj), contAddr == 0 ? null : $"0x{contAddr:x}"));
+                ReadAwaiting(obj), contAddr == 0 ? null : $"0x{contAddr:x}", stopId));
             cur = contAddr;
         }
         return (IReadOnlyList<AsyncNode>)chain;
@@ -333,15 +333,15 @@ public sealed class TaskInspector : IDisposable
         return false;
     }
 
-    static TaskInfo? TryReadTask(ClrObject obj)
+    static TaskInfo? TryReadTask(ClrObject obj, long stopId)
     {
         int flags;
         try { flags = obj.ReadField<int>("m_stateFlags"); }
         catch { return null; } // not the real Task layout
-        return ReadTask(obj, StatusOf(flags));
+        return ReadTask(obj, StatusOf(flags), stopId);
     }
 
-    static TaskInfo ReadTask(ClrObject obj, string status)
+    static TaskInfo ReadTask(ClrObject obj, string status, long stopId)
     {
         long id = 0;
         try { id = obj.ReadField<int>("m_taskId"); } catch { /* best-effort heap read: this field/layout may not be present */ }
@@ -360,7 +360,7 @@ public sealed class TaskInspector : IDisposable
         // machine box like AsyncStateMachineBox<Foo+<Method>d__N>.
         string? asyncMethod = ExtractAsyncMethod(typeName) ?? ExtractAsyncMethod(continuation);
 
-        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, asyncMethod, continuation);
+        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, asyncMethod, continuation, stopId);
     }
 
     internal static string? ExtractAsyncMethod(string? typeName)

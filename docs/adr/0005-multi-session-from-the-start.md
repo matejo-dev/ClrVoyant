@@ -50,3 +50,30 @@ agent can learn which process broke first.
   restored.
 - Session start (launch, attach, auto-attach) is transactional: a failure leaves no
   ghost session and no orphaned netcoredbg.
+
+## Update (2026-12-14)
+
+The consequence "handles are tagged `(sessionId, stopId)` and stale/cross-session
+handles are rejected" was not what the code did until this date (GitHub issue #13).
+`StopId` existed, but only to key the heap-read cache and to skip events that were no
+longer true; no handle was checked. Measured on Windows with netcoredbg 3.2.0-1092:
+`frameId`s were never reused and a stale one was rejected by netcoredbg itself, but
+`variablesReference` restarted at 1 on every stop, so a reference from an earlier stop
+read the current stop's variables, without an error, once the current stop had handed
+out the same number. Now:
+
+- **Stop ids are unique within the server process**, not counted per session, and change
+  on every stop and on restart. A `stopId` from another session or an earlier run can
+  therefore never equal the current one, so no session id is needed to tell them apart.
+  Every stop result and every Task or node read from the heap carries its `stopId`.
+- **`frameId` and `variablesReference` are the session's own numbers**, mapped to
+  netcoredbg's at each stop and never reused in the process. A number that the current
+  stop of that session did not hand out is refused with an error result. This holds
+  whatever numbering the debugger uses, including the older netcoredbg bundled for Linux,
+  where it was not measured.
+- **Heap addresses cannot be checked the same way**: the address is the object's location,
+  not a number the server issues. `get_task` and `get_async_callstack` take an optional
+  `stopId` and refuse a stop that is not the current one; without it, the address is read
+  at the current stop, as before.
+- `debug_status` and `list_sessions` show `stop` only while the session is stopped, so a
+  `stopId` that is no longer current is never shown as the session's stop.

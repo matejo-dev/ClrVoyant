@@ -10,6 +10,32 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Breaking
+
+- **A `frameId` or `variablesReference` from an earlier stop is an error result.** It used
+  to be passed to netcoredbg, which restarts its `variablesReference` numbering on every
+  stop: once the new stop had handed out the same number, an old reference silently read
+  the new stop's variables. The server now hands out numbers of its own, valid at the stop
+  that returned them only, so the numbers a client sees are no longer netcoredbg's. Ask
+  `get_callstack` / `get_scopes` again after every `continue` or step (GitHub issue #13).
+- **`debug_status` and `list_sessions` show `stop` only while the session is stopped**, as
+  the tool reference already said. They used to keep showing the last stop after the target
+  resumed, exited or restarted.
+
+### Added
+
+- **Every stop has a `stopId`**, in its `stop` object (results of `continue`, `step_*`,
+  `wait_for_any_stop`, `debug_status`, `list_sessions`) and on every Task and node returned by
+  `list_tasks`, `get_task`, `get_async_graph` and `get_async_callstack`. It is unique within
+  the server process, across sessions and restarts.
+- `get_task` and `get_async_callstack` take an optional `stopId`: when it is not the current
+  stop, the call is an error result and nothing is read at that address.
+
+### Changed
+
+- `get_variables` with `variablesReference` 0 says that the debugger reports nothing to
+  expand there, instead of passing on netcoredbg's bare `0x80004005`.
+
 ## [0.3.1] - 2026-12-14
 
 - Tool results still omit an unknown value (a page's `total`, the last page's `nextOffset`,
