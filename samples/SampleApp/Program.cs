@@ -71,6 +71,10 @@ Console.WriteLine($"SampleApp PID={Process.GetCurrentProcess().Id}");
 if (Environment.GetEnvironmentVariable("SAMPLE_ANNOUNCE_TESTHOST") is not null)
     Console.WriteLine($"Process Id: {Environment.ProcessId}, Name: SampleApp");
 
+// Test hook: when set, run one thread to its end before the main loop (see ShortLivedThread).
+if (Environment.GetEnvironmentVariable("SAMPLE_SHORT_LIVED_THREAD") is not null)
+    ShortLivedThread.Run();
+
 // Test hook: when set, exit right away with this code, so tests can check that the
 // debugger reports the exit code and the stdout printed above.
 if (Environment.GetEnvironmentVariable("SAMPLE_EXIT_CODE") is { } exitCode)

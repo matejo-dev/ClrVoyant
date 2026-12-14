@@ -156,7 +156,7 @@ breakpoints, and stay stable across `restart_debugging`.
 |---|---|---|
 | `continue` | `threadId?`, `timeoutMs` (30000), `sessionId?` | `StopOutcome`. |
 | `step_over`, `step_into`, `step_out` | `threadId?`, `timeoutMs` (30000), `sessionId?` | `StopOutcome`. The thread defaults to the one of the last stop; with no stop yet, `threadId` is required. |
-| `pause` `I` | `threadId?`, `sessionId?` | `"pausing"`. Best-effort: netcoredbg cannot always break into a freely running process. |
+| `pause` `I` | `threadId?`, `sessionId?` | `"pausing"`, once the request is accepted; the stop itself comes through `wait_for_any_stop`. The whole process stops; the stop is reported on one thread. `threadId` must be a thread of the target now; omitted, the server picks a live one (the thread of the last stop if it still exists, else any), because netcoredbg refuses a thread that has exited. A refused pause is an error result that says what to try. |
 | `wait_for_any_stop` | `timeoutMs` (30000) | See below. |
 
 `StopOutcome` is `{ state, stop?, exitCode?, message?, timedOut? }`:

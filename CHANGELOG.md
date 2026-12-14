@@ -19,6 +19,14 @@ project version or the release workflow fails.
   that is not a .NET program, or a runtime that started too slowly (a first start on a slow or
   busy machine), so that calling it again is worth it.
 
+- **`pause` works after an earlier stop whose thread has ended since.** Without `threadId` it
+  used the thread of the last stop, and netcoredbg refuses a pause naming a thread it no longer
+  lists (an idle thread-pool thread retires) with a bare `0x80004005`. The server now picks a
+  live thread from the debugger's current list: the thread of the last stop if it is still there,
+  else another one; the whole process stops either way. A `threadId` that is no longer a thread
+  of the target is refused before anything is sent, with the live ids to choose from, and a pause
+  the debugger still refuses says what to try (GitHub issue #21).
+
 ### Added
 
 - **`continue` and `step_*` say when the timeout ended the wait.** Their result carries

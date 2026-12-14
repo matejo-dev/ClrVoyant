@@ -38,9 +38,9 @@ public static class ExecutionTools
         => sessions.Resolve(sessionId).StepAsync(StepKind.Out, threadId, TimeSpan.FromMilliseconds(timeoutMs), cancellationToken);
 
     [McpServerTool(Name = "pause", Title = "Pause a running target", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Break into a running target at its current point of execution.")]
+    [Description("Break into a running target at its current point of execution: the whole process stops, and the stop is reported on one thread. Returns once the request is accepted; read the stop with wait_for_any_stop.")]
     public static async Task<string> Pause(
-        SessionManager sessions, [Description("Thread to pause; omit to use the thread of an earlier stop (netcoredbg needs a thread it already knows).")] int? threadId = null, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
+        SessionManager sessions, [Description("Thread to report the stop on; it must be a thread of the target now. Omit it to let the server pick a live one: the thread of the last stop if it still exists, else any.")] int? threadId = null, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
     {
         await sessions.Resolve(sessionId).PauseAsync(threadId, cancellationToken);
         return "pausing";
