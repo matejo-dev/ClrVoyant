@@ -60,6 +60,7 @@ roots.Add(new PriceCache(["SKU-1"]).PriceAsync("SKU-1", quantity.Task));
 var faulted = Task.Run(() => throw new InvalidOperationException("boom"));
 try { await Task.WhenAny(faulted); } catch { }
 roots.Add(faulted);
+_ = faulted.Id; // reading Task.Id makes the runtime assign it: this one Task has an id on the heap
 
 await Task.Delay(200); // let the awaits park
 

@@ -31,6 +31,10 @@ project version or the release workflow fails.
 
 ### Changed
 
+- **`taskId` is absent until the runtime has assigned one.** The runtime assigns `Task.Id`
+  only when something first reads it, so on most Tasks the field is still 0, which
+  `list_tasks` and `get_task` reported as `"taskId": 0`. It is now omitted then.
+  ([#27](https://github.com/matejo-dev/ClrVoyant/issues/27))
 - **A completed Task no longer reports `"continuation":"System.Object"`.** On completion the
   runtime replaces a Task's continuation with a sentinel object; `list_tasks` and `get_task`
   reported its type as if something would run. They now omit `continuation` on a completed
