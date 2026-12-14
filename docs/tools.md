@@ -95,7 +95,7 @@ See [ADR-0013](adr/0013-bounded-paged-tool-results.md).
 | `set_auto_attach` `I` | `enabled` | `"auto-attach enabled"` or `"auto-attach disabled"`. Off by default. See [Auto-attach](#auto-attach). |
 | `debug_status` `RO` | `sessionId?` | `SessionInfo` with `cpuTimeMs?` and `readAt`: the processor time (user plus kernel, in milliseconds) the debuggee has used so far, and the server's UTC time of the read. `cpuTimeMs` counts that process only, not its children; it is absent once the process has ended or when it cannot be read. On Linux it moves in clock ticks, usually 10 ms. See [busy or idle](#busy-or-idle). |
 | `list_sessions` `RO` | none | Array of `SessionInfo`. |
-| `debug_stop` `D` | `sessionId?`, `terminate?` (bool) | `"stopped"`. See [Ownership](#ownership-what-debug_stop-ends). |
+| `debug_stop` `D` | `sessionId?`, `terminate?` (bool) | `"stopped"`, followed by a note when the session did not do what `terminate` asked. See [Ownership](#ownership-what-debug_stop-ends). |
 | `get_output` `RO` | `sessionId?`, `maxChars` (10000, at least 1) | `{ text, truncated, state, exitCode?, readAt, lastOutputAt?, message? }`: the most recent stdout/stderr of the debuggee (a bounded capture of 64 KiB; the oldest part is dropped). `truncated` is true when earlier output is not included, whether dropped by the cap or cut by `maxChars`. `readAt` is the server's UTC time of the read; `lastOutputAt` is when the server last received stdout/stderr from the debuggee, absent if none since the launch or the last restart. A process that buffers its output can have printed more than has arrived. Works in any state. For an attached process, output is captured only if the debugger relays it. |
 
 `SessionInfo` is `{ sessionId, pid, state, stop?, exitCode?, message? }`. `state` is one of
@@ -147,10 +147,18 @@ By default `debug_stop` **kills** the debuggee only if this server started it:
 
 A process the session merely **attached** to with `debug_attach`, or an auto-attached
 child of such a session, is **detached** and keeps running. `terminate` overrides the
-default either way: `true` kills even an attached process; `false` detaches and
-leaves it running (for a `debug_test` session the `dotnet test` run still ends, and a
-launched process whose console output goes through the debugger may fail on its next
-write). The session is removed first and always released, even if the debugger fails
+default: `true` kills even an attached process; `false` detaches from an attached
+process and leaves it running.
+
+Leaving a process running is offered only for one the session **attached** to. A process
+started by `debug_launch` is always ended, also with `terminate: false`, and the answer
+then says so: its console goes through the debugger, which ends with the session (on
+Windows netcoredbg ends the program when it detaches; on Linux it would keep running,
+writing to nothing). It ends exactly as with `terminate: true`, so its exit code is
+reported. For a `debug_test` session the `dotnet test` run also ends with the session.
+To keep a program running after debugging, start it yourself and `debug_attach` to it.
+
+The session is removed first and always released, even if the debugger fails
 to end cleanly; if the active session ends and exactly one remains, that one becomes
 active.
 

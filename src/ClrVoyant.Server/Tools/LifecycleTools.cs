@@ -81,15 +81,15 @@ public static class LifecycleTools
     }
 
     [McpServerTool(Name = "debug_stop", Title = "End a debug session", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("End the debug session. By default the debuggee is KILLED if this server started it (debug_launch, the test host behind debug_test, or a child process auto-attached from such a session), but only DETACHED from — left running — if the session was created by debug_attach (including a child auto-attached from an attached session). Pass 'terminate' to force either: true kills the process even if you only attached to it; false detaches and leaves it running (for a debug_test session the 'dotnet test' run is always ended with the session, so false cannot keep it alive; for a debug_launch session, a process whose console output goes through the debugger may fail when it next writes). Returns 'stopped'.")]
+    [Description("End the debug session. By default the debuggee is KILLED if this server started it (debug_launch, the test host behind debug_test, or a child process auto-attached from such a session), but only DETACHED from — left running — if the session was created by debug_attach (including a child auto-attached from an attached session). Pass 'terminate' to override: true kills the process even if you only attached to it; false detaches and leaves running a process you attached to. A process started by debug_launch is always ended, even with false (its console goes through the debugger), and the answer then says so; for a debug_test session the 'dotnet test' run is always ended with the session, so false cannot keep it alive either. To keep a program running after debugging, start it yourself and debug_attach to it. Returns 'stopped', followed by a note when the session did not do what 'terminate' asked.")]
     public static async Task<string> DebugStop(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
-        [Description("true = kill the debuggee; false = detach and leave it running; omit for the default described above.")] bool? terminate = null,
+        [Description("true = kill the debuggee; false = detach and leave it running (a process you attached to only); omit for the default described above.")] bool? terminate = null,
         CancellationToken cancellationToken = default)
     {
-        await sessions.StopAsync(sessionId, terminate, cancellationToken);
-        return "stopped";
+        string? note = await sessions.StopAsync(sessionId, terminate, cancellationToken);
+        return note is null ? "stopped" : $"stopped. {note}";
     }
 
     [McpServerTool(Name = "get_output", Title = "Get the debuggee's captured output", ReadOnly = true, OpenWorld = false)]

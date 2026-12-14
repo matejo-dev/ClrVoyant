@@ -221,7 +221,7 @@ server instructions).
   `get_async_graph`, `get_async_callstack`
 
 Things to know: `debug_stop` kills only processes the server started and detaches from
-ones it attached to (`terminate` overrides); a tool failure comes back as an error result
+ones it attached to (`terminate` overrides, but a launched process is always ended); a tool failure comes back as an error result
 with an actionable message; `list_tasks`, `get_async_graph`, `get_variables` and
 `list_methods` return pages (`items`, `total?`, `truncated`, `nextOffset?`).
 

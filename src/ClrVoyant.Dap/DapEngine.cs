@@ -42,8 +42,6 @@ public sealed class DapEngine : IDebugEngine
     // dispose that races the launch reads either nothing or the whole identity.
     volatile LaunchedProgram? _program;
     sealed record LaunchedProgram(int Pid, DateTime StartTime);
-    // Set when the session's end chose to leave a launched program running (debug_stop terminate=false).
-    volatile bool _keepProgram;
 
     public int Pid => _pid;
 
@@ -331,7 +329,6 @@ public sealed class DapEngine : IDebugEngine
     {
         _ending = true;
         _watch.Cancel();
-        _keepProgram = !terminateDebuggee;
         if (terminateDebuggee && _launching && _pid == 0)
         {
             // netcoredbg started the program, but its runtime never reached the debugger (the launch
@@ -605,9 +602,8 @@ public sealed class DapEngine : IDebugEngine
     {
         _ending = true;
         _watch.Cancel();
-        if (_keepProgram) _client.KillAdapterSparingDescendants();
         _client.Dispose();
-        if (!_keepProgram) EndLaunchedProgram();
+        EndLaunchedProgram();
         return ValueTask.CompletedTask;
     }
 
@@ -625,8 +621,8 @@ public sealed class DapEngine : IDebugEngine
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return null; } // already gone
     }
 
-    // Disposing the client kills netcoredbg's process tree, which ends the program only while
-    // netcoredbg is alive. When netcoredbg is already gone (it died, or exited on a disconnect that
+    // A launched program never outlives its engine (#62). Disposing the client kills netcoredbg's
+    // process tree, which ends the program only while netcoredbg is alive. When netcoredbg is already gone (it died, or exited on a disconnect that
     // did not end the program), nothing leads to the program any more: on Linux it is re-parented
     // and can keep netcoredbg's pipes open, so even the lost connection goes unseen (#60). End it by
     // the identity netcoredbg reported, unless the start time says the pid now belongs to another.

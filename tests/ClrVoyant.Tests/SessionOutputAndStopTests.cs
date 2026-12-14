@@ -255,6 +255,40 @@ public class SessionOutputAndStopTests
     }
 
     [Fact]
+    public async Task Stopping_a_launched_session_told_to_leave_it_running_ends_it_and_says_so()
+    {
+        var (mgr, engines) = NewManager();
+        var info = await mgr.LaunchAsync(new LaunchRequest("a.dll"));
+
+        string? note = await mgr.StopAsync(info.SessionId, terminate: false);
+
+        Assert.True(engines[0].LastTerminateDebuggee); // ended as with terminate=true
+        Assert.NotNull(note);
+        Assert.Contains("ended although terminate was false", note);
+        Assert.Contains("debug_attach", note);
+    }
+
+    [Fact]
+    public async Task Stopping_an_attached_session_told_to_leave_it_running_detaches_without_a_note()
+    {
+        var (mgr, engines) = NewManager();
+        var info = await mgr.AttachAsync(4242);
+
+        string? note = await mgr.StopAsync(info.SessionId, terminate: false);
+
+        Assert.False(engines[0].LastTerminateDebuggee);
+        Assert.Null(note);
+    }
+
+    [Fact]
+    public async Task Stopping_a_launched_session_as_asked_has_no_note()
+    {
+        var (mgr, _) = NewManager();
+        Assert.Null(await mgr.StopAsync((await mgr.LaunchAsync(new LaunchRequest("a.dll"))).SessionId));
+        Assert.Null(await mgr.StopAsync((await mgr.LaunchAsync(new LaunchRequest("b.dll"))).SessionId, terminate: true));
+    }
+
+    [Fact]
     public async Task Stopping_an_attached_session_detaches_by_default()
     {
         var (mgr, engines) = NewManager();
@@ -281,17 +315,20 @@ public class SessionOutputAndStopTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task The_terminate_argument_overrides_the_default_for_attached_and_launched(bool terminate)
+    public async Task The_terminate_argument_overrides_the_default_but_a_launched_program_always_ends(bool terminate)
     {
         var (mgr, engines) = NewManager();
         var attached = await mgr.AttachAsync(1);
         var launched = await mgr.LaunchAsync(new LaunchRequest("a.dll"));
 
-        await LifecycleTools.DebugStop(mgr, attached.SessionId, terminate);
-        await LifecycleTools.DebugStop(mgr, launched.SessionId, terminate);
+        string attachedAnswer = await LifecycleTools.DebugStop(mgr, attached.SessionId, terminate);
+        string launchedAnswer = await LifecycleTools.DebugStop(mgr, launched.SessionId, terminate);
 
         Assert.Equal(terminate, engines[0].LastTerminateDebuggee);
-        Assert.Equal(terminate, engines[1].LastTerminateDebuggee);
+        Assert.True(engines[1].LastTerminateDebuggee);
+        Assert.Equal("stopped", attachedAnswer);
+        if (terminate) Assert.Equal("stopped", launchedAnswer);
+        else Assert.StartsWith("stopped. The debuggee was started by debug_launch", launchedAnswer);
     }
 
     sealed class NoopResource : IAsyncDisposable

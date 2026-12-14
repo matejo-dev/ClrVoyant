@@ -36,8 +36,10 @@ public interface IDebugEngine : IAsyncDisposable
     Task LaunchAsync(LaunchRequest request, CancellationToken ct = default);
     Task AttachAsync(int pid, CancellationToken ct = default);
     /// <summary>End the session. With <paramref name="terminateDebuggee"/> the debuggee
-    /// is killed; otherwise the debugger detaches and leaves it running. Bounded: it
-    /// returns promptly even if the debugger is dead or unresponsive.</summary>
+    /// is killed; otherwise the debugger detaches from a process it attached to and leaves
+    /// it running. A program the engine launched does not outlive the engine: without
+    /// <paramref name="terminateDebuggee"/> it is ended when the engine is disposed. Bounded:
+    /// it returns promptly even if the debugger is dead or unresponsive.</summary>
     Task TerminateAsync(bool terminateDebuggee, CancellationToken ct = default);
 
     // --- Breakpoints ---

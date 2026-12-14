@@ -42,11 +42,7 @@ project version or the release workflow fails.
   netcoredbg gave up on a launch (its runtime did not reach the debugger within 5 s), the program
   it had started kept running: the error said to call `debug_launch` again, and that left two
   copies. On Linux the same happened when netcoredbg died during a session: `debug_stop` did not
-  end the program either. Both now end it. `debug_stop` with `terminate: false` now reliably leaves
-  it running on Linux: netcoredbg is often still alive when it has detached, and ending the session
-  then killed netcoredbg's whole process tree, the program included (seen 1 time in 8). On Windows
-  the program ends anyway, for a reason outside this server
-  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62)).
+  end the program either. Both now end it.
   ([#60](https://github.com/matejo-dev/ClrVoyant/issues/60))
 
 - **Documented: on linux-arm64 a launched program can crash at startup under the debugger,
@@ -115,6 +111,15 @@ project version or the release workflow fails.
   ([#19](https://github.com/matejo-dev/ClrVoyant/issues/19))
 
 ### Changed
+
+- **`debug_stop` with `terminate: false` no longer claims to leave a launched program running: it
+  ends it, and says so.** Leaving a process running is now offered only for one the session
+  attached to. On Windows netcoredbg ended a launched program when it detached, whatever was
+  asked; on Linux the program was usually killed with netcoredbg, and when it was not, it kept
+  running with its console going nowhere. A launched program is now ended as with
+  `terminate: true`, on every OS, with its exit code; the answer is `stopped` followed by a note
+  that says why. To keep a program running after debugging, start it yourself and attach to it.
+  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62))
 
 - **`taskId` is absent until the runtime has assigned one.** The runtime assigns `Task.Id`
   only when something first reads it, so on most Tasks the field is still 0, which
