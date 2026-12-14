@@ -266,6 +266,12 @@ public sealed class DapClient : IDisposable
 
     // Runs on its own thread (see Start). Blocking reads; ends when the stream ends or breaks,
     // which a disposed client brings about by killing the adapter or disposing the stream.
+    // NOTE: on Windows, disposing a pipe stream does not cancel a synchronous ReadFile already
+    // blocked on it in another thread; the read ends only when every write end of the pipe is
+    // closed. Dispose kills the adapter's whole process tree, which normally closes them all. A
+    // process outside that tree that inherited the write handle would keep this thread blocked
+    // for its own lifetime: a background thread, not a thread-pool worker. The ReadAsync this
+    // replaced could be cancelled, but it held a pool worker the whole time (issue #45).
     void ReadLoop()
     {
         try
