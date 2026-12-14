@@ -25,6 +25,11 @@ jobs:
             10.0.x
             9.0.x
             8.0.x
+      - name: Install dotnet-stack (stacks of the test host while its thread pool is stuck)
+        shell: pwsh
+        run: |
+          dotnet tool install -g dotnet-stack
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -Append -FilePath $env:GITHUB_PATH
       - name: Cache netcoredbg
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -57,6 +62,8 @@ jobs:
           name: windows-launch-diag-${{ matrix.shard }}
           path: |
             diag/**/trace/**
+            diag/**/pool.log
+            diag/**/stacks-*.txt
             diag/**/test.log
             diag/**/*.trx
           retention-days: 7

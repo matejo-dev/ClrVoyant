@@ -28,6 +28,74 @@ static class DiagTraceHooks
         Directory.CreateDirectory(DiagTrace.Dir);
         File.AppendAllText(Path.Combine(DiagTrace.Dir, "tests.log"),
             $"{DateTime.UtcNow:HH:mm:ss.fff} host pid={Environment.ProcessId}\n");
+        new Thread(PoolMonitor) { IsBackground = true, Name = "diag-pool-monitor" }.Start();
+    }
+
+    // On a dedicated thread (not the pool): every 250 ms, queue a no-op to the thread pool and
+    // measure how long it takes to start. A late start means every worker thread is busy (or
+    // blocked). pool.log gets a line for each late start, and a baseline every 5 s. While the
+    // pool stays stuck for 2 s, dotnet-stack (if installed) captures every managed stack of this
+    // process, at most 15 times and 4 s apart, into stacks-<n>.txt.
+    static void PoolMonitor()
+    {
+        string log = Path.Combine(DiagTrace.Dir!, "pool.log");
+        var last = DateTime.MinValue; var lastStack = DateTime.MinValue; int stacks = 0;
+        while (true)
+        {
+            var queued = Stopwatch.StartNew();
+            using var ran = new ManualResetEventSlim();
+            ThreadPool.UnsafeQueueUserWorkItem(static e => e.Set(), ran, preferLocal: false);
+            bool late = !ran.Wait(500);
+            if (late)
+            {
+                Write(log, $"LATE  >500ms {Counters()} test={DiagTrace.CurrentTest}");
+                if (!ran.Wait(1500) && stacks < 15 && DateTime.UtcNow - lastStack > TimeSpan.FromSeconds(4))
+                {
+                    lastStack = DateTime.UtcNow; stacks++;
+                    string file = Path.Combine(DiagTrace.Dir!, $"stacks-{Environment.ProcessId}-{stacks}.txt");
+                    Write(log, $"STUCK >2s  {Counters()} capturing {Path.GetFileName(file)}");
+                    CaptureStacks(file);
+                }
+                ran.Wait();
+                Write(log, $"ran after {queued.ElapsedMilliseconds}ms {Counters()}");
+            }
+            else if (DateTime.UtcNow - last > TimeSpan.FromSeconds(5))
+            {
+                last = DateTime.UtcNow;
+                Write(log, $"ok    {queued.ElapsedMilliseconds}ms {Counters()}");
+            }
+            Thread.Sleep(250);
+        }
+    }
+
+    static string Counters()
+    {
+        ThreadPool.GetMinThreads(out int minW, out _);
+        ThreadPool.GetAvailableThreads(out int availW, out int availIo);
+        ThreadPool.GetMaxThreads(out int maxW, out int maxIo);
+        return string.Create(CultureInfo.InvariantCulture,
+            $"threads={ThreadPool.ThreadCount} busyWorkers={maxW - availW} busyIo={maxIo - availIo} minWorkers={minW} pending={ThreadPool.PendingWorkItemCount} completed={ThreadPool.CompletedWorkItemCount} gcPause={GC.GetTotalPauseDuration().TotalMilliseconds:0}ms");
+    }
+
+    static void Write(string file, string line)
+    {
+        try { File.AppendAllText(file, $"{DateTime.UtcNow:HH:mm:ss.fff} {line}\n"); } catch { }
+    }
+
+    static void CaptureStacks(string file)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo("dotnet-stack", $"report -p {Environment.ProcessId}")
+            { RedirectStandardOutput = true, UseShellExecute = false };
+            using var p = Process.Start(psi)!;
+            // Read synchronously on this dedicated thread: async reads would need the pool, which is
+            // the thing that is stuck.
+            string text = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(30000);
+            File.WriteAllText(file, text);
+        }
+        catch (Exception e) { Write(file, $"dotnet-stack failed: {e.Message}"); }
     }
 
     static string Describe(int netcoredbgPid)
