@@ -156,7 +156,7 @@ public sealed class SessionManager : IAsyncDisposable
     /// one running is not offered (#62). Its console goes through netcoredbg, so it would
     /// outlive the session writing to nothing, and on Windows netcoredbg ends it on detach
     /// anyway. It is ended exactly as with terminate=true, so it ends the same way on every
-    /// OS and its exit code is reported. The session is removed first and always disposed,
+    /// OS. The session is removed first and always disposed,
     /// even if ending the engine fails. If the active session ends, the only remaining one
     /// becomes active; with several left none is, so tools must be told which.</summary>
     /// <returns>A note for the caller when the session did not do what was asked (a

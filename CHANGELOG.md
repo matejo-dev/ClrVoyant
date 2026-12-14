@@ -117,7 +117,7 @@ project version or the release workflow fails.
   attached to. On Windows netcoredbg ended a launched program when it detached, whatever was
   asked; on Linux the program was usually killed with netcoredbg, and when it was not, it kept
   running with its console going nowhere. A launched program is now ended as with
-  `terminate: true`, on every OS, with its exit code; the answer is `stopped` followed by a note
+  `terminate: true`, on every OS; the answer is `stopped` followed by a note
   that says why. To keep a program running after debugging, start it yourself and attach to it.
   ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62))
 

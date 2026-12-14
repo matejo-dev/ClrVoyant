@@ -154,8 +154,7 @@ Leaving a process running is offered only for one the session **attached** to. A
 started by `debug_launch` is always ended, also with `terminate: false`, and the answer
 then says so: its console goes through the debugger, which ends with the session (on
 Windows netcoredbg ends the program when it detaches; on Linux it would keep running,
-writing to nothing). It ends exactly as with `terminate: true`, so its exit code is
-reported. For a `debug_test` session the `dotnet test` run also ends with the session.
+writing to nothing). It ends exactly as with `terminate: true`. For a `debug_test` session the `dotnet test` run also ends with the session.
 To keep a program running after debugging, start it yourself and `debug_attach` to it.
 
 The session is removed first and always released, even if the debugger fails
