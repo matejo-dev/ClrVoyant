@@ -54,8 +54,41 @@ public class ServerKilledTests
         server.Kill(); // hard: no shutdown handlers run
         Assert.True(server.WaitForExit(BoundMs));
 
-        Assert.True(engine.WaitForExit(BoundMs), "netcoredbg outlived the server");
-        Assert.True(debuggee.WaitForExit(BoundMs), "the launched debuggee outlived the server");
+        Assert.True(Ends(engine, out string engineSeen), $"netcoredbg outlived the server ({engineSeen})");
+        Assert.True(Ends(debuggee, out string debuggeeSeen), $"the launched debuggee outlived the server ({debuggeeSeen})");
+    }
+
+    /// <summary>Whether <paramref name="p"/>, which is not this test's child, ends within the bound.
+    /// On Linux a process that has ended stays a zombie until its parent reaps it, and
+    /// <see cref="Process.WaitForExit(int)"/> on a process that is not the caller's child cannot tell a
+    /// zombie from a live process. A zombie runs nothing and holds no port or file, which is what this
+    /// test is about, so it counts as ended. <paramref name="seen"/> says what /proc showed last, so a
+    /// failure tells a live orphan from anything else.</summary>
+    static bool Ends(Process p, out string seen)
+    {
+        var bound = Stopwatch.StartNew();
+        while (true)
+        {
+            if (p.HasExited) { seen = "exited"; return true; }
+            seen = ProcStatus(p.Id);
+            if (seen.StartsWith("gone", StringComparison.Ordinal) || seen.StartsWith("State: Z", StringComparison.Ordinal)) return true;
+            if (bound.ElapsedMilliseconds > BoundMs) return false;
+            Thread.Sleep(100);
+        }
+    }
+
+    // The State and PPid lines of /proc/<pid>/status on Linux, "gone" when it no longer exists,
+    // and "no /proc" elsewhere (Windows has no zombies: an exited process is reported as exited).
+    static string ProcStatus(int pid)
+    {
+        if (!OperatingSystem.IsLinux()) return "no /proc";
+        try
+        {
+            var lines = File.ReadAllLines($"/proc/{pid}/status");
+            return string.Join(", ", lines.Where(l => l.StartsWith("State:", StringComparison.Ordinal) || l.StartsWith("PPid:", StringComparison.Ordinal))
+                .Select(l => string.Join(' ', l.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))));
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or IOException) { return "gone"; }
     }
 
     [Fact]
@@ -77,7 +110,7 @@ public class ServerKilledTests
             using var _s = server;
             server.Kill();
             Assert.True(server.WaitForExit(BoundMs));
-            Assert.True(engine.WaitForExit(BoundMs), "netcoredbg outlived the server");
+            Assert.True(Ends(engine, out string engineSeen), $"netcoredbg outlived the server ({engineSeen})");
 
             Assert.False(external.HasExited, "killing the server took down a process it had only attached to");
         }
