@@ -197,9 +197,9 @@ a reported event is consumed, so asking again does not return it again.
 | `get_threads` `RO` | `sessionId?` | Array of `{ id, name }`. |
 | `get_callstack` `RO` | `threadId?`, `startFrame` (0), `levels` (20), `sessionId?` | Array of `{ id, function, file?, line? }`; use `id` as `frameId`, at this stop only. |
 | `get_scopes` `RO` | `frameId`, `sessionId?` | Array of `{ name, variablesReference }`. |
-| `get_variables` `RO` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ name, value, type, variablesReference }`; walk `variablesReference` to expand nested objects. The page is requested from the debugger itself, so a huge collection costs one bounded request; `total` is absent. |
-| `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. Prefer `get_variables` for plain inspection. See [security.md](security.md). |
-| `get_exception_info` `RO` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception; `null` otherwise. |
+| `get_variables` | `variablesReference`, `max` (100), `offset` (0), `sessionId?` | A [page](#paging) of `{ name, value, type, variablesReference }`; walk `variablesReference` to expand nested objects. The page is requested from the debugger itself, so a huge collection costs one bounded request; `total` is absent. Fields are read as stored, but **to show a property the debugger calls its getter** in the debuggee, which can change state (a lazily created field, a counter); netcoredbg has no option to list children without doing so. Not marked read-only for that reason. |
+| `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. For plain inspection use `get_variables`, which runs no code you write (it does call property getters). See [security.md](security.md). |
+| `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception; `null` otherwise. The debugger reads `details` through the exception's `StackTrace` and `InnerException` getters, which run in the debuggee (a type can override `StackTrace`); not marked read-only for that reason. |
 
 ## Async and Tasks (ClrMD, target stopped)
 

@@ -12,6 +12,15 @@ project version or the release workflow fails.
 
 ### Changed
 
+- **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
+  object's properties, netcoredbg calls their getters in the debuggee, and a getter can
+  change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
+  set `get_variables` against `evaluate` as if it ran nothing, and both tools were marked
+  read-only. The guidance and descriptions now say what runs, and both tools are marked
+  not read-only, non-destructive, non-idempotent: a client that asks before running tools
+  that are not read-only now asks for these two as well. netcoredbg 3.2.0 has no option to
+  list children without calling getters. ([#20](https://github.com/matejo-dev/ClrVoyant/issues/20))
+
 - **A GitHub Release is created only once its version is installable from NuGet.org.**
   The release workflow used to create it seconds after the push, while NuGet.org was
   still validating and indexing the package (about 25 minutes for 0.4.0), so an install

@@ -85,9 +85,10 @@ public class McpToolSurfaceTests
         ["get_threads"] = RO(),
         ["get_callstack"] = RO(),
         ["get_scopes"] = RO(),
-        ["get_variables"] = RO(),
+        // the debugger calls property getters to show their values: code runs in the debuggee
+        ["get_variables"] = W(destructive: false, idempotent: false),
         ["evaluate"] = W(destructive: true, idempotent: false),            // executes arbitrary code in the debuggee
-        ["get_exception_info"] = RO(),
+        ["get_exception_info"] = W(destructive: false, idempotent: false), // reads StackTrace/InnerException through their getters
         // tasks (read from a heap snapshot)
         ["list_tasks"] = RO(),
         ["get_task"] = RO(),

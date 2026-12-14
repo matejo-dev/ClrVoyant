@@ -44,6 +44,27 @@ public class IntegrationInspectionTests : IClassFixture<DebugSessionFixture>
         Assert.True(int.TryParse(eval.Result, out _));
     }
 
+    // What the guidance says about get_variables: the debugger calls a property's getter to show its
+    // value, so reading an object can change it. If a netcoredbg update stops doing so, this fails
+    // and the guidance (DebugInstructions, tools.md, security.md) must change with it. The getter
+    // touched here changes only the probe, which no other test reads.
+    [Fact]
+    public async Task Listing_an_objects_children_runs_its_property_getters()
+    {
+        var frames = await InspectionTools.GetCallstack(_fx.Mgr, null, 0, 1);
+        var scopes = await InspectionTools.GetScopes(_fx.Mgr, frames[0].Id);
+        var locals = (await InspectionTools.GetVariables(_fx.Mgr, scopes.First(s => s.Name == "Locals").VariablesReference)).Items;
+        int probe = locals.Single(v => v.Name == "probe").VariablesReference;
+
+        string ReadsField(Page<Variable> children) => children.Items.Single(v => v.Name == "_reads").Value;
+        var first = await InspectionTools.GetVariables(_fx.Mgr, probe);
+        Assert.Contains(first.Items, v => v.Name == "Reads");
+        var second = await InspectionTools.GetVariables(_fx.Mgr, probe);
+
+        // Same stop, nothing resumed: only the first listing's getter call can have changed the field.
+        Assert.NotEqual(ReadsField(first), ReadsField(second));
+    }
+
     // netcoredbg itself must honour the DAP start/count the server relies on to bound a variables answer.
     [Fact]
     public async Task Variables_are_paged_by_the_real_debugger()
