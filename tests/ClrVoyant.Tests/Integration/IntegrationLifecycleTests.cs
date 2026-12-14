@@ -119,7 +119,7 @@ public class IntegrationLifecycleTests
     static async Task<string> NextTickAsync(Process p)
     {
         using var cts = new CancellationTokenSource(Bound);
-        while (await p.StandardOutput.ReadLineAsync(cts.Token) is { } line)
+        while (await ChildPipes.StdoutLines(p).ReadLineAsync(cts.Token) is { } line)
             if (line.StartsWith("tick", StringComparison.Ordinal)) return line;
         throw new InvalidOperationException("the process closed its stdout");
     }

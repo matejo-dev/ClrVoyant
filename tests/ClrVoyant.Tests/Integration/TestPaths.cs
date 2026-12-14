@@ -75,8 +75,8 @@ internal static class TestPaths
             UseShellExecute = false,
         };
         using var p = Process.Start(psi)!;
-        var stdout = p.StandardOutput.ReadToEndAsync();
-        _ = p.StandardError.ReadToEndAsync();
+        var stdout = ChildPipes.ReadToEnd(p.StandardOutput, "dotnet --list-runtimes stdout reader");
+        _ = ChildPipes.ReadToEnd(p.StandardError, "dotnet --list-runtimes stderr reader");
         if (!p.WaitForExit(30000)) { try { p.Kill(true); } catch { } return []; }
 
         // Lines look like: "Microsoft.NETCore.App 10.0.7 [/usr/share/dotnet/shared/Microsoft.NETCore.App]"

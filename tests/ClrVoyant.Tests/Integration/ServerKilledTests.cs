@@ -18,10 +18,7 @@ public class ServerKilledTests
 {
     const int BoundMs = 30_000;
 
-    static async Task<McpClient> StartServerAsync(CancellationToken ct)
-        => await McpClient.CreateAsync(
-            new StdioClientTransport(new StdioClientTransportOptions { Name = "killed", Command = "dotnet", Arguments = [TestPaths.ServerDll] }),
-            cancellationToken: ct);
+    static StdioServer StartServer() => new("dotnet", [TestPaths.ServerDll]);
 
     /// <summary>The engine the server just started: the netcoredbg that lives in the server's own build
     /// output (not the one the other tests use), and its parent, the server. Both exist as soon as a
@@ -39,7 +36,8 @@ public class ServerKilledTests
     public async Task Killing_the_server_ends_netcoredbg_and_the_debuggee_it_launched()
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        await using var client = await StartServerAsync(cts.Token);
+        await using var mcp = StartServer();
+        await using var client = await mcp.ConnectAsync(cts.Token);
         var launch = await client.CallToolAsync("debug_launch",
             new Dictionary<string, object?> { ["program"] = TestPaths.SampleAppDll }, cancellationToken: cts.Token);
         Assert.True(launch.IsError != true);
@@ -100,7 +98,8 @@ public class ServerKilledTests
         try
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            await using var client = await StartServerAsync(cts.Token);
+            await using var mcp = StartServer();
+            await using var client = await mcp.ConnectAsync(cts.Token);
             var attach = await client.CallToolAsync("debug_attach",
                 new Dictionary<string, object?> { ["pid"] = external.Id }, cancellationToken: cts.Token);
             Assert.True(attach.IsError != true);

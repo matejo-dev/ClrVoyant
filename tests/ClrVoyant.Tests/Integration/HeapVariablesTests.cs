@@ -48,7 +48,7 @@ public sealed class HeapVariablesTests
         {
             // The sample parks its waits, then prints its pid: after that line, PriceAsync is suspended.
             string? line;
-            while ((line = await proc.StandardOutput.ReadLineAsync()) is not null && !line.StartsWith("SampleApp PID=", StringComparison.Ordinal)) { }
+            while ((line = await ChildPipes.StdoutLines(proc).ReadLineAsync()) is not null && !line.StartsWith("SampleApp PID=", StringComparison.Ordinal)) { }
             Assert.NotNull(line);
 
             await LifecycleTools.DebugAttach(mgr, proc.Id);
