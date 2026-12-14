@@ -1,0 +1,116 @@
+name: arm64 startup crash root cause (do not merge)
+
+# DIAGNOSTIC ONLY (not for merge), issue #44: launch the sample many times under netcoredbg on
+# linux-arm64, keep a core of every debuggee killed by a signal, and read the crashing thread's
+# native stack with the runtime's symbols. Each variant changes one runtime setting in the
+# debuggee only, to see which mechanism the crash needs.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    name: launch loop (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: baseline-a
+            launch_env: ''
+          - variant: baseline-b
+            launch_env: ''
+          - variant: osr-off
+            launch_env: 'DOTNET_TC_OnStackReplacement=0'
+          - variant: quickjitforloops-off
+            launch_env: 'DOTNET_TC_QuickJitForLoops=0'
+          - variant: pgo-off
+            launch_env: 'DOTNET_TieredPGO=0'
+          - variant: stack-8mb
+            launch_env: 'DOTNET_DefaultStackSize=800000'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            9.0.x
+            8.0.x
+      - name: Build
+        run: dotnet build tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release
+      - name: Tools
+        run: |
+          sudo apt-get install -y -q gdb strace > /dev/null
+          dotnet tool install -g dotnet-symbol > /dev/null
+          # The runtime's debug symbols from the Microsoft symbol server, put next to the
+          # libraries where gdb looks for them.
+          rt=$(dotnet --list-runtimes | awk '/Microsoft.NETCore.App 10\./ {v=$2; d=$3} END {gsub(/[\[\]]/,"",d); print d"/"v}')
+          echo "RT=$rt" >> "$GITHUB_ENV"
+          ~/.dotnet/tools/dotnet-symbol --symbols -o "$RUNNER_TEMP/sym" "$rt/libcoreclr.so" "$rt/libclrjit.so" "$rt/libSystem.Native.so" || true
+          find "$RUNNER_TEMP/sym" -name '*.dbg' -exec sudo cp {} "$rt/" \;
+          ls -la "$rt"/*.dbg || echo "no symbols found"
+      - name: Launch loop
+        env:
+          LAUNCH_ENV: ${{ matrix.launch_env }}
+          VSTEST_DISABLE_ARTIFACTS_DIRECTORY_VERIFICATION: '1'
+          # The tests turn tiered compilation off on linux-arm64 when it is unset (#46): set it to
+          # the runtime's default so the debuggees run the way users run them.
+          DOTNET_TieredCompilation: '1'
+        run: |
+          set +e
+          D="$RUNNER_TEMP/diag"; C="$RUNNER_TEMP/cores"; mkdir -p "$D" "$C"; chmod 1777 "$C"
+          # %e is the comm of the thread that took the signal, %i its tid.
+          sudo sysctl -w "kernel.core_pattern=$C/core.%p.%i.%e"
+          ulimit -c unlimited
+          uname -a; nproc; ulimit -s; cat /proc/sys/kernel/core_pattern
+          sample="$PWD/samples/SampleApp/bin/Release/net10.0/SampleApp.dll"
+          export CLRVOYANT_DIAG_LAUNCH_LOOP="$D/loop.txt" CLRVOYANT_DIAG_LAUNCHES=300 CLRVOYANT_DIAG_SAMPLE="$sample"
+          export CLRVOYANT_DIAG_LAUNCH_ENV="DOTNET_TieredCompilation=1;$LAUNCH_ENV"
+          case "$GITHUB_JOB-${{ matrix.variant }}" in *baseline*) export CLRVOYANT_DIAG_MAX_DEATHS=4 ;; esac
+          strace -f -qq -tt -o "$D/strace.txt" -e trace=execve,exit_group -e signal=SIGSEGV,SIGKILL,SIGABRT,SIGTRAP \
+            dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release --no-build \
+            --filter FullyQualifiedName~LaunchLoopDiagTests > "$D/test.log" 2>&1
+          tail -2 "$D/test.log"
+          head -1 "$D/loop.txt"
+          grep "died=True" "$D/loop.txt" | head -20
+          tail -1 "$D/loop.txt"
+          echo "SIGSEGV kills: $(grep -c 'killed by SIGSEGV' "$D/strace.txt"); SEGV_ACCERR faults: $(grep -c 'SEGV_ACCERR' "$D/strace.txt")"
+          ls -la "$C"
+          exit 0
+      - name: Read the cores
+        run: |
+          set +e
+          C="$RUNNER_TEMP/cores"; D="$RUNNER_TEMP/diag"
+          host=$(readlink -f "$(command -v dotnet)")
+          for core in "$C"/core.*; do
+            [ -e "$core" ] || { echo "no cores"; break; }
+            out="$D/$(basename "$core" | tr ' ' '_').gdb.txt"
+            echo "=== $core" | tee "$out"
+            gdb -q -batch -nx \
+              -ex "set pagination off" -ex "set print frame-arguments scalars" \
+              -ex "echo \n--- signal and registers\n" -ex "p \$_siginfo" -ex "info registers sp pc lr x29" -ex "x/6i \$pc-12" \
+              -ex "echo \n--- crashing thread, innermost 80 frames\n" -ex "bt 80" \
+              -ex "echo \n--- crashing thread, outermost 25 frames\n" -ex "bt -25" \
+              -ex "echo \n--- threads\n" -ex "info threads" \
+              -ex "echo \n--- core segments (find the one holding sp)\n" -ex "info files" \
+              -ex "echo \n--- all threads, 15 frames\n" -ex "thread apply all bt 15" \
+              "$host" "$core" >> "$out" 2>&1
+            sed -n '1,140p' "$out"
+          done
+          # Keep one compressed core per job for later reading.
+          first=$(ls "$C"/core.* 2>/dev/null | head -1)
+          [ -n "$first" ] && gzip -c "$first" > "$D/first-core.gz" && cp "$host" "$D/"
+          exit 0
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: root-cause-${{ matrix.variant }}
+          path: ${{ runner.temp }}/diag
+          retention-days: 5
