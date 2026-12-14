@@ -260,7 +260,7 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
         string type = obj.Type?.Name ?? "?";
         var awaited = ReadAwait(obj);
         return new AsyncNode(
-            $"0x{obj.Address:x}", status, ExtractAsyncMethod(type), type,
+            $"0x{obj.Address:x}", status, ExtractAsyncMethod(type), ExtractAsyncType(type), type,
             awaited.Awaiting, continuation.Address == 0 ? null : $"0x{continuation.Address:x}", stopId,
             awaited.EmptyReason, awaited.AwaiterType, awaited.AwaitedObjectType,
             continuation.NoneReason, continuation.Type);
@@ -489,7 +489,7 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
 
         // The async method whose state machine this Task is, as in the async graph. The method a
         // Task resumes when it completes is named in the continuation's type, not here.
-        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, ExtractAsyncMethod(typeName), continuation, stopId);
+        return new TaskInfo(id, $"0x{obj.Address:x}", status, typeName, ExtractAsyncMethod(typeName), ExtractAsyncType(typeName), continuation, stopId);
     }
 
     /// <summary>The method of an async state machine box, recovered from its type name; null for
@@ -506,6 +506,44 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
             if (m.Success) return m.Groups["m"].Value;
         }
         return null;
+    }
+
+    /// <summary>The type an async method, or an async lambda, is written in, recovered from the
+    /// name of its state machine box: the types the state machine is nested in, without the ones
+    /// the compiler generates to hold lambdas (<c>&lt;&gt;c</c>, <c>&lt;&gt;c__DisplayClassN_M</c>).
+    /// Null for a Task that is not a state machine. Two methods with the same name in different
+    /// types differ here, not in <see cref="ExtractAsyncMethod"/>.</summary>
+    internal static string? ExtractAsyncType(string? typeName)
+    {
+        const string Box = "AsyncStateMachineBox<";
+        int start = typeName?.IndexOf(Box, StringComparison.Ordinal) ?? -1;
+        if (start < 0 || !typeName!.EndsWith('>')) return null;
+
+        // The box's type argument is the state machine, nested in the type the method is written in.
+        var nested = SplitNested(typeName[(start + Box.Length)..^1]);
+        int end = nested.Count - 1;
+        while (end > 0 && nested[end - 1].StartsWith("<>c", StringComparison.Ordinal)) end--;
+        return end == 0 ? null : string.Join('+', nested.Take(end));
+    }
+
+    // A type name split on the '+' between nested types; a '+' inside generic arguments
+    // (Outer<A+B>) stays. Compiler-generated names (<<Main>$>d__0) keep their angle brackets
+    // balanced, so they count as nesting the same way.
+    static List<string> SplitNested(string name)
+    {
+        var parts = new List<string>();
+        int depth = 0, from = 0;
+        for (int i = 0; i < name.Length; i++)
+        {
+            switch (name[i])
+            {
+                case '<': depth++; break;
+                case '>': depth--; break;
+                case '+' when depth == 0: parts.Add(name[from..i]); from = i + 1; break;
+            }
+        }
+        parts.Add(name[from..]);
+        return parts;
     }
 
     internal static string StatusOf(int flags)

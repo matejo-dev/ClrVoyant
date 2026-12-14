@@ -52,6 +52,40 @@ public class TaskInspectorUnitTests
     public void ExtractAsyncMethod_names_a_local_function_declared_inside_a_lambda()
         => Assert.Equal("Local", TaskInspector.ExtractAsyncMethod("...+AsyncStateMachineBox<Program+<>c+<<<Main>b__0_0>g__Local|0_1>d>"));
 
+    const string Builder = "System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+";
+
+    [Theory]
+    // names as read from the sample's heap
+    [InlineData(Builder + "AsyncStateMachineBox<PriceCache+<PriceAsync>d__12>", "PriceCache")]
+    [InlineData(Builder + "AsyncStateMachineBox<Program+<<<Main>$>g__AwaitForever|0_4>d>", "Program")]
+    [InlineData(Builder + "AsyncStateMachineBox<Program+<<Main>$>d__0>", "Program")]
+    // a namespace, and a type nested in another, are kept whole
+    [InlineData(Builder + "AsyncStateMachineBox<Fulfillment.Pricing.CachedPriceSource+<GetPriceAsync>d__3>", "Fulfillment.Pricing.CachedPriceSource")]
+    [InlineData(Builder + "AsyncStateMachineBox<Shop.Outer+Inner+<RunAsync>d__1>", "Shop.Outer+Inner")]
+    // a '+' inside a generic argument does not separate nested types
+    [InlineData(Builder + "AsyncStateMachineBox<Shop.Repo<Shop.Outer+Item>+<LoadAsync>d__2>", "Shop.Repo<Shop.Outer+Item>")]
+    // a box subclass keeps the same type argument
+    [InlineData("System.Runtime.CompilerServices.AsyncTaskMethodBuilder<System.Int32>+DebugFinalizableAsyncStateMachineBox<Zoo+<DoWork>d__2>", "Zoo")]
+    public void ExtractAsyncType_recovers_the_type_the_method_is_written_in(string typeName, string expected)
+        => Assert.Equal(expected, TaskInspector.ExtractAsyncType(typeName));
+
+    [Theory]
+    // a lambda's state machine sits in a type the compiler generates (<>c, a display class):
+    // the type reported is the one the lambda is written in
+    [InlineData("...+AsyncStateMachineBox<Program+<>c+<<<Main>$>b__0_2>d>", "Program")]
+    [InlineData("...+AsyncStateMachineBox<Workers+<>c__DisplayClass0_0+<<ReadInLambda>b__0>d>", "Workers")]
+    [InlineData("...+AsyncStateMachineBox<Program+<>c+<<<Main>b__0_0>g__Local|0_1>d>", "Program")]
+    [InlineData("...+AsyncStateMachineBox<Shop.Jobs+<>c__DisplayClass1_0+<>c__DisplayClass1_1+<<Run>b__1>d>", "Shop.Jobs")]
+    public void ExtractAsyncType_names_the_type_an_async_lambda_is_written_in(string typeName, string expected)
+        => Assert.Equal(expected, TaskInspector.ExtractAsyncType(typeName));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("System.Threading.Tasks.Task<System.Int32>")]
+    [InlineData("System.Threading.Tasks.Task+DelayPromise")]
+    public void ExtractAsyncType_returns_null_for_a_Task_that_is_not_a_state_machine(string? typeName)
+        => Assert.Null(TaskInspector.ExtractAsyncType(typeName));
+
     [Theory]
     // not a state machine: nothing of its own to await, whatever else was read
     [InlineData(false, null, 0, false, WaitReasons.NotAStateMachine)]

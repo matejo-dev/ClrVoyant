@@ -136,6 +136,16 @@ public sealed class TargetRuntimeTests
             Assert.Equal(WaitReasons.NotAStateMachine, gate.AwaitingEmptyReason);
             Assert.Null((await TaskTools.GetTask(mgr, inspector, gate.Address))!.AsyncMethod);
             Assert.All(tasks, t => Assert.Equal(TaskInspector.ExtractAsyncMethod(t.TypeName), t.AsyncMethod));
+            Assert.All(tasks, t => Assert.Equal(TaskInspector.ExtractAsyncType(t.TypeName), t.AsyncType));
+            Assert.All(graph, n => Assert.Equal(TaskInspector.ExtractAsyncType(n.TypeName), n.AsyncType));
+            // The type is what tells two methods of the same name apart; a lambda gets the type it
+            // is written in even though it has no method name.
+            Assert.Equal("PriceCache", Assert.Single(graph, n => n.AsyncMethod == "PriceAsync").AsyncType);
+            Assert.Equal("Program", forever.AsyncType);
+            Assert.Null(gate.AsyncType);
+            var readInLambda = Assert.Single(graph, n => n.TypeName.Contains("<ReadInLambda>b__", StringComparison.Ordinal));
+            Assert.Null(readInLambda.AsyncMethod);
+            Assert.Equal("Workers", readInLambda.AsyncType);
 
             // A slow Task.Delay and a Task that is never completed read the same way: they differ in
             // the observed type of the awaited Task only, and nothing calls one healthy or stuck.

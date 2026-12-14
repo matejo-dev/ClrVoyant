@@ -18,6 +18,13 @@ project version or the release workflow fails.
   read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
   timeout (GitHub issue #22).
 
+- **`asyncType` names the type an async method is written in.** `asyncMethod` alone gave
+  `GetPriceAsync` for two different types' `GetPriceAsync`, so a chain going through both
+  read as one method re-entering itself. Tasks from `list_tasks`, `get_task`,
+  `get_async_graph` and `get_async_callstack` now also carry the declaring type, with its
+  namespace; an async lambda gets the type it is written in.
+  ([#25](https://github.com/matejo-dev/ClrVoyant/issues/25))
+
 - **`get_async_graph` takes a `status` filter**, as `list_tasks` does. In a hung process
   most of the graph is completed Tasks not yet collected; `status=WaitingForActivation`
   keeps the pending ones, and `total` counts the matches.
