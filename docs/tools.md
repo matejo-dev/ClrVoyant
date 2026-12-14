@@ -204,6 +204,29 @@ a reported event is consumed, so asking again does not return it again.
 | `evaluate` `D` | `expression`, `frameId?` (top frame), `context?` (`repl` when omitted; also `watch`, `hover`), `sessionId?` | `{ result, type, variablesReference }`. **Executes code in the debuggee** (getters, method calls) and can change state. For plain inspection use `get_variables`, which runs no code you write (it does call property getters). See [security.md](security.md). |
 | `get_exception_info` | `threadId?`, `sessionId?` | `{ typeName, description, details? }` when stopped on an exception; `null` otherwise. The debugger reads `details` through the exception's `StackTrace` and `InnerException` getters, which run in the debuggee (a type can override `StackTrace`); not marked read-only for that reason. |
 
+### What `evaluate` accepts
+
+netcoredbg evaluates a subset of C#, the same with both bundled versions (3.1.3 on Linux,
+3.2.0 on Windows; measured, and pinned by `EvaluateErrorTests`):
+
+| Evaluates | Does not |
+|---|---|
+| names in scope (locals, parameters), member access, arithmetic, comparison and logical operators, string concatenation | casts, `new`, array creation, lambdas, assignment, `++`/`--`, `typeof`, `default`, `nameof`, `is`, `as`, `?:`, string interpolation, `await`, `checked` |
+| calls to methods whose arguments have exactly the parameters' types: `n.ToString()`, `System.Math.Max(n, 3)`, `System.Math.Sqrt(4.0)` | any conversion of an argument: `System.Math.Sqrt(n)` with an `int` `n`, `System.Object.ReferenceEquals(a, b)` or `RuntimeHelpers.GetHashCode(this)` with a class instance (no conversion to `object`); members of a literal (`"abc".Length`) |
+| generic methods with their type arguments written: `System.Array.Empty<int>()`, `System.Threading.Tasks.Task.FromResult<int>(1)` | type arguments left to inference: `System.Threading.Tasks.Task.FromResult(1)` |
+| types named with their namespace, in an assembly the target has already loaded: `System.Int32.MaxValue`, `System.Math.PI` | `using` directives and keywords: `Math.Max`, `int.MaxValue`; a type whose assembly is not loaded yet, such as `System.Text.RegularExpressions.Regex` in a program that has not used it |
+
+An exception thrown by the code an expression runs is not an error: it comes back as the
+result, with the exception's type as `type`. A rejected expression is an error result that
+says why. netcoredbg's own sentence is kept when it gives one ("The name 'x' does not exist in
+the current context"). A syntax kind the evaluator lacks is named (`CastExpression`). Where it
+gives only a code, the measured cause is given instead:
+
+| netcoredbg | Cause |
+|---|---|
+| `error: 0x80070057` | no method matches a call: wrong name or number of arguments, or an argument whose type is not exactly the parameter's (netcoredbg converts none, not even to `object`), or a generic method whose type arguments are not written; also `nameof(...)` |
+| `error: 0x80004005` | a call it cannot resolve: the name before the method is not a local, a parameter or a type named with its namespace, or the type is in an assembly the target has not loaded yet |
+
 ## Async and Tasks (ClrMD, target stopped)
 
 Read from the target's heap at the current stop. Addresses are valid for that stop

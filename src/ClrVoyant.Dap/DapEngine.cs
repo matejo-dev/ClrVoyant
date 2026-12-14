@@ -477,7 +477,9 @@ public sealed class DapEngine : IDebugEngine
     {
         var args = new Dictionary<string, object> { ["expression"] = expression, ["context"] = context ?? "repl" };
         if (frameId is int fid) args["frameId"] = fid;
-        var resp = await _client.RequestAsync("evaluate", args, ct);
+        JsonElement resp;
+        try { resp = await _client.RequestAsync("evaluate", args, ct); }
+        catch (DapException ex) { throw new InvalidOperationException(EvaluateErrors.Describe(ex.AdapterMessage), ex); }
         var body = resp.GetProperty("body");
         return new EvaluateResult(
             body.TryGetProperty("result", out var r) ? r.GetString() ?? "" : "",

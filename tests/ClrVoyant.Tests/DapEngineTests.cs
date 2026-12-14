@@ -623,6 +623,22 @@ public class DapEngineTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => eval.WaitAsync(Bound));
     }
 
+    [Fact]
+    public async Task A_rejected_evaluate_says_why_in_a_sentence_and_keeps_the_adapters_answer()
+    {
+        await LaunchedAsync();
+        _adapter.Script((req, a) =>
+        {
+            if (req.GetProperty("command").GetString() == "evaluate") a.Reject(req, "error: 0x80070057");
+            else a.Respond(req);
+        });
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.EvaluateAsync("n.Nope()", null, null).WaitAsync(Bound));
+
+        Assert.Equal(EvaluateErrors.Describe("error: 0x80070057"), ex.Message);
+        Assert.Equal("error: 0x80070057", Assert.IsType<DapException>(ex.InnerException).AdapterMessage);
+    }
+
     // ---- breakpoint binding ----
 
     [Fact]
