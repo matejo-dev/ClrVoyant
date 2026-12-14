@@ -1,0 +1,87 @@
+name: issue 44 evidence archive (do not merge)
+
+# DIAGNOSTIC ONLY (not for merge): keeps the evidence for issue #44 for 90 days, for the upstream
+# report. It takes the cores of run 49383562715 as they were uploaded (each was scanned for
+# secrets and identifiers before this was pushed; the expected sha256 are checked below), and
+# adds what is needed to read them: the runtime 10.0.16 they ran on, its symbol files from the
+# Microsoft symbol server, the dotnet host and the sample's build.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  archive:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.405
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: 49383562715
+          github-token: ${{ github.token }}
+          pattern: root-cause-*
+          path: ${{ runner.temp }}/run
+      - name: Assemble
+        run: |
+          set -eu
+          R="$RUNNER_TEMP/run"; E="$RUNNER_TEMP/evidence"
+          mkdir -p "$E/cores" "$E/logs" "$E/runtime/symbols" "$E/sample"
+          # The cores, unchanged: each must match the hash of the file that was scanned.
+          cat > "$RUNNER_TEMP/expected.sha256" <<'EOF'
+          a14aebc14eeb2d909ac71adfc99c87b779ac231729d69954cc97100bfee2b132  root-cause-baseline-a/first-core.gz
+          df0ca4c78daa2b0e73669253dd9288994252838a5d378eb6bb19f684e6acac46  root-cause-baseline-b/first-core.gz
+          5af246c469a0e5bb840af2ce4d56243cedfa843703af23904a4cec978bb1a079  root-cause-osr-off/first-core.gz
+          620fcf43c609ce0b8905eac1a2ed953ff4a8a7d641e9ccdb47423cf29ecca01d  root-cause-pgo-off/first-core.gz
+          a94b992ac4efb0166080530f1fc3dea38a84a99880e2ebbe660757ad593b997a  root-cause-stack-8mb/first-core.gz
+          EOF
+          sed -i 's/^ *//' "$RUNNER_TEMP/expected.sha256"
+          (cd "$R" && sha256sum -c "$RUNNER_TEMP/expected.sha256")
+          for d in "$R"/root-cause-*; do
+            v=${d##*/root-cause-}
+            mkdir -p "$E/logs/$v"
+            cp "$d"/*.txt "$E/logs/$v/" 2>/dev/null || true
+            cp "$d"/test.log "$E/logs/$v/" 2>/dev/null || true
+            if [ -f "$d/first-core.gz" ]; then
+              # first-core.gz is the alphabetically first core of the job: the first *.gdb.txt.
+              first=$(ls "$d"/*.gdb.txt | head -1); first=${first##*/}; first=${first%.gdb.txt}
+              cp "$d/first-core.gz" "$E/cores/$v--$first.gz"
+            fi
+          done
+          rt=/usr/share/dotnet/shared/Microsoft.NETCore.App/10.0.16
+          test -f "$rt/libcoreclr.so"
+          cp -r "$rt" "$E/runtime/Microsoft.NETCore.App-10.0.16"
+          cp "$(readlink -f /usr/share/dotnet/dotnet)" "$E/runtime/dotnet"
+          dotnet tool install -g dotnet-symbol > /dev/null
+          ~/.dotnet/tools/dotnet-symbol --symbols -o "$E/runtime/symbols" \
+            "$rt/libcoreclr.so" "$rt/libclrjit.so" "$rt/libSystem.Native.so" "$rt/libmscordaccore.so" "$rt/libmscordbi.so"
+          dotnet build samples/SampleApp/SampleApp.csproj -c Release -f net10.0 | tail -2
+          cp -r samples/SampleApp/bin/Release/net10.0/. "$E/sample/"
+          cat > "$E/README.txt" <<EOF
+          Evidence for https://github.com/matejo-dev/ClrVoyant/issues/44 (linux-arm64 debuggee SIGSEGV in
+          PrecodeStubManager::DoTraceStub on the finalizer thread).
+          cores/    one core per job of run 49383562715 (ubuntu-24.04-arm image 20261207.207.1, kernel
+                    7.0.0-1020-azure), gzip'd, unchanged. The name after "--" is the core's kernel name:
+                    core.<pid>.<tid of the crashing thread>.<its comm>.
+          logs/     per job: the gdb output for every core (bt, info files, all threads), loop.txt
+                    (one line per launch), strace.txt, test.log.
+          runtime/  Microsoft.NETCore.App 10.0.16 as installed by SDK 10.0.405, the dotnet host, and
+                    symbols/ from the Microsoft symbol server.
+          sample/   the debuggee (SampleApp, Release, net10.0) built from commit ${GITHUB_SHA}.
+          To read a core: gunzip it, put the symbols next to the runtime's libraries, then
+            gdb runtime/dotnet <core> -ex "set solib-search-path runtime/Microsoft.NETCore.App-10.0.16"
+          EOF
+          ls -la "$E" "$E/cores" "$E/runtime/symbols"; du -sh "$E"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: issue44-evidence
+          path: ${{ runner.temp }}/evidence
+          retention-days: 90

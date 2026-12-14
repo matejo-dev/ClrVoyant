@@ -5,8 +5,9 @@ name: arm64 startup crash root cause (do not merge)
 # native stack with the runtime's symbols. Each variant changes one runtime setting in the
 # debuggee only, to see which mechanism the crash needs.
 
+# Not run any more: a new run would make cores nobody has scanned. Run 49383562715 has the results.
 on:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
