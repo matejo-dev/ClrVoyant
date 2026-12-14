@@ -19,8 +19,14 @@ public sealed class DapEngine : IDebugEngine
     TaskCompletionSource _bpChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
     int _pid;
     int _lastThreadId;
+    // The session's end is decided under _endGate, so it is reported once and in order: an end
+    // the debugger reported, an end only the watcher saw (#50), or a lost debugger.
+    readonly object _endGate = new();
     int _exitRaised;
     int _faultRaised;
+    bool _endedUnreported;
+    bool _lateCodeRaised;
+    readonly CancellationTokenSource _watch = new();
     // Set once we end the session ourselves (terminate/dispose): the adapter going away
     // after that is the expected outcome, not a lost connection.
     volatile bool _ending;
@@ -42,7 +48,8 @@ public sealed class DapEngine : IDebugEngine
     public SessionState State => _client.IsClosed && _state != SessionState.Exited ? SessionState.Faulted : _state;
 
     public event Action<StopLocation>? Stopped;
-    public event Action<int?>? Exited;
+    public event Action<DebuggeeExit>? Exited;
+    public event Action<int>? LateExitCode;
     public event Action<string>? Faulted;
     public event Action<DebugOutput>? Output;
 
@@ -78,8 +85,12 @@ public sealed class DapEngine : IDebugEngine
         // unknown state; say so, so a waiting resume does not sit out its whole timeout.
         _client.ConnectionClosed += cause =>
         {
-            if (_ending || Volatile.Read(ref _exitRaised) == 1) return;
-            if (Interlocked.Exchange(ref _faultRaised, 1) == 0) Faulted?.Invoke(cause.Message);
+            lock (_endGate)
+            {
+                if (_ending || _exitRaised == 1 || _faultRaised == 1) return;
+                _faultRaised = 1;
+                Faulted?.Invoke(cause.Message);
+            }
         };
         _client.Output += (category, text) => Output?.Invoke(new DebugOutput(category, text));
         _client.BreakpointChanged += body =>
@@ -96,10 +107,65 @@ public sealed class DapEngine : IDebugEngine
         };
     }
 
-    void OnEnded(int? exitCode)
+    void OnEnded(int? exitCode, bool reportedByDebugger = true)
     {
-        _state = SessionState.Exited;
-        if (Interlocked.Exchange(ref _exitRaised, 1) == 0) Exited?.Invoke(exitCode);
+        lock (_endGate)
+        {
+            if (_exitRaised == 0)
+            {
+                // An end only the watcher saw is not news once the session is being ended on
+                // purpose or has already lost its debugger.
+                if (!reportedByDebugger && (_ending || _faultRaised == 1)) return;
+                _state = SessionState.Exited;
+                _exitRaised = 1;
+                _endedUnreported = !reportedByDebugger;
+                Exited?.Invoke(new DebuggeeExit(exitCode, reportedByDebugger));
+            }
+            else
+            {
+                _state = SessionState.Exited;
+                // netcoredbg reported, after all, the end the watcher had already reported: keep its
+                // exit code, without a second end.
+                if (reportedByDebugger && exitCode is int code && _endedUnreported && !_lateCodeRaised)
+                {
+                    _lateCodeRaised = true;
+                    LateExitCode?.Invoke(code);
+                }
+            }
+        }
+    }
+
+    // netcoredbg can fail to report a debuggee's end at all: with .NET 10 hosted in it, ICorDebug
+    // can wait forever on a debuggee that died while one of its events was being dispatched (#50).
+    // So the engine also watches the process itself.
+    static readonly TimeSpan WatchInterval = TimeSpan.FromMilliseconds(500);
+    // How long netcoredbg gets to report an end the operating system already shows, before the
+    // engine reports it without an exit code. netcoredbg normally reports within tens of
+    // milliseconds (about 25 ms measured on linux-arm64); 2 s leaves a slow machine ample room, so
+    // an end it does report still comes with its exit code. A fixed property of the guard, not a knob.
+    static readonly TimeSpan UnreportedExitGrace = TimeSpan.FromSeconds(2);
+
+    void StartWatching()
+    {
+        var debuggee = DebuggeeProcess.Open(_pid);
+        if (debuggee is null) return; // not watchable: the debugger alone reports the end
+        _ = WatchAsync(debuggee, _watch.Token);
+    }
+
+    async Task WatchAsync(DebuggeeProcess debuggee, CancellationToken ct)
+    {
+        using (debuggee)
+        {
+            try
+            {
+                while (Volatile.Read(ref _exitRaised) == 0 && !debuggee.HasEnded())
+                    await Task.Delay(WatchInterval, ct);
+                if (Volatile.Read(ref _exitRaised) == 1) return;
+                await Task.Delay(UnreportedExitGrace, ct);
+                OnEnded(null, reportedByDebugger: false);
+            }
+            catch (OperationCanceledException) { /* the session ended first */ }
+        }
     }
 
     static StopLocation ToStopLocation(JsonElement body)
@@ -168,6 +234,7 @@ public sealed class DapEngine : IDebugEngine
         }
         await ObserveStartAsync(launch, ct);
         await WaitProcessAsync(ct);
+        StartWatching();
         if (_state == SessionState.Starting) _state = SessionState.Running;
     }
 
@@ -181,6 +248,7 @@ public sealed class DapEngine : IDebugEngine
         await WaitReadyOrThrowAsync(attach, ct);
         await _client.RequestAsync("configurationDone", null, ct);
         await ObserveStartAsync(attach, ct);
+        StartWatching();
         if (_state == SessionState.Starting) _state = SessionState.Running;
     }
 
@@ -258,6 +326,7 @@ public sealed class DapEngine : IDebugEngine
     public async Task TerminateAsync(bool terminateDebuggee, CancellationToken ct = default)
     {
         _ending = true;
+        _watch.Cancel();
         _keepProgram = !terminateDebuggee;
         if (terminateDebuggee && _launching && _pid == 0)
         {
@@ -531,6 +600,7 @@ public sealed class DapEngine : IDebugEngine
     public ValueTask DisposeAsync()
     {
         _ending = true;
+        _watch.Cancel();
         if (_keepProgram) _client.KillAdapterSparingDescendants();
         _client.Dispose();
         if (!_keepProgram) EndLaunchedProgram();

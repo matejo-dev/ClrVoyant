@@ -96,9 +96,9 @@ See [ADR-0013](adr/0013-bounded-paged-tool-results.md).
 | `debug_status` `RO` | `sessionId?` | `SessionInfo` with `cpuTimeMs?` and `readAt`: the processor time (user plus kernel, in milliseconds) the debuggee has used so far, and the server's UTC time of the read. `cpuTimeMs` counts that process only, not its children; it is absent once the process has ended or when it cannot be read. On Linux it moves in clock ticks, usually 10 ms. See [busy or idle](#busy-or-idle). |
 | `list_sessions` `RO` | none | Array of `SessionInfo`. |
 | `debug_stop` `D` | `sessionId?`, `terminate?` (bool) | `"stopped"`. See [Ownership](#ownership-what-debug_stop-ends). |
-| `get_output` `RO` | `sessionId?`, `maxChars` (10000, at least 1) | `{ text, truncated, state, exitCode?, readAt, lastOutputAt? }`: the most recent stdout/stderr of the debuggee (a bounded capture of 64 KiB; the oldest part is dropped). `truncated` is true when earlier output is not included, whether dropped by the cap or cut by `maxChars`. `readAt` is the server's UTC time of the read; `lastOutputAt` is when the server last received stdout/stderr from the debuggee, absent if none since the launch or the last restart. A process that buffers its output can have printed more than has arrived. Works in any state. For an attached process, output is captured only if the debugger relays it. |
+| `get_output` `RO` | `sessionId?`, `maxChars` (10000, at least 1) | `{ text, truncated, state, exitCode?, readAt, lastOutputAt?, message? }`: the most recent stdout/stderr of the debuggee (a bounded capture of 64 KiB; the oldest part is dropped). `truncated` is true when earlier output is not included, whether dropped by the cap or cut by `maxChars`. `readAt` is the server's UTC time of the read; `lastOutputAt` is when the server last received stdout/stderr from the debuggee, absent if none since the launch or the last restart. A process that buffers its output can have printed more than has arrived. Works in any state. For an attached process, output is captured only if the debugger relays it. |
 
-`SessionInfo` is `{ sessionId, pid, state, stop?, exitCode? }`. `state` is one of
+`SessionInfo` is `{ sessionId, pid, state, stop?, exitCode?, message? }`. `state` is one of
 `Starting`, `Running`, `Stopped`, `Exited`, `Faulted`. `stop` is
 `{ file?, line?, reason?, threadId?, stopId }` and is present only while stopped: once
 the target resumes, exits or restarts it is absent, so an earlier stop never looks
@@ -106,6 +106,18 @@ current. `exitCode` is present once the debuggee has exited and the debugger rep
 On Linux, a process killed by a signal (a crash such as SIGSEGV, or a kill) is reported
 with `exitCode` 1: netcoredbg logs the signal but does not pass it on, so 1 cannot be told
 apart from a program that called `exit(1)`.
+
+**An end netcoredbg does not report.** netcoredbg can fail to report a debuggee's end at all:
+with .NET 10 on Linux, the runtime's debugger component can wait forever on a debuggee that died
+while one of its events was being dispatched ([#50](https://github.com/matejo-dev/ClrVoyant/issues/50)).
+So the server also watches the debuggee's process. When the process is gone (on Linux, also a
+zombie that netcoredbg never reaped) and netcoredbg has still not reported it 2 s later, the
+session becomes `Exited` with no `exitCode`, and `message` says that netcoredbg did not report
+the exit and that netcoredbg may no longer respond: end the session with `debug_stop`, or run it
+again with `restart_debugging`. A waiting `continue`/`step_*` and `wait_for_any_stop` return that
+outcome. If netcoredbg reports the exit after all, its `exitCode` is kept and `message` goes
+away; it is not a second event. `message` is absent from every other `SessionInfo` and
+`get_output` result.
 
 `debug_status` adds `cpuTimeMs?` and `readAt` (other tools leave them out).
 
@@ -186,7 +198,7 @@ breakpoints, and stay stable across `restart_debugging`.
 |---|---|
 | `Stopped` | `stop` holds file, line, reason, thread id and `stopId`. |
 | `Running` | With `timedOut: true`, the timeout passed: no stop and no exit in that time, and the target keeps running. A timeout is a result, not an error. `timedOut` is absent from every other outcome. |
-| `Exited` | The process ended; `exitCode` when the debugger reported one. |
+| `Exited` | The process ended; `exitCode` when the debugger reported one. When the debugger did not report the end at all, `message` says so (see `SessionInfo` above). |
 | `Faulted` | The debugger connection was lost (adapter died). `message` says so; the target's state is unknown. End the session with `debug_stop` and start a new one. |
 
 Only **one resume may be in flight per session**: a second `continue`/`step_*` while
@@ -200,7 +212,7 @@ real stop is reported as spontaneous.
 Blocks until **any** session has an event nobody was waiting for, then reports it:
 
 - a stop (breakpoint, step, exception, `stopAtEntry`, a `pause`), `state: "Stopped"`;
-- the process exiting, `state: "Exited"`, with `exitCode` when known;
+- the process exiting, `state: "Exited"`, with `exitCode` when known (and `message` when the debugger did not report it);
 - the debugger connection being lost, `state: "Faulted"`, with `message`.
 
 The result is `{ sessionId, state, stop?, exitCode?, message? }`, or
