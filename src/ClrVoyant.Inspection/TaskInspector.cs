@@ -442,6 +442,10 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
             : WaitReasons.NotATask;
     }
 
+    /// <summary>A Task's id as reported: the runtime assigns <c>Task.Id</c> only when something first
+    /// reads it, and until then the field holds 0, which is not an id.</summary>
+    internal static long? AssignedId(int raw) => raw == 0 ? null : raw;
+
     /// <summary>The continuation type a Task reports: none once it has completed. The runtime then
     /// replaces the field with its completion sentinel, a plain object, which is not something that
     /// runs (the async graph reports the same Tasks as <see cref="WaitReasons.Completed"/>).</summary>
@@ -468,8 +472,8 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
 
     static TaskInfo ReadTask(ClrObject obj, string status, long stopId)
     {
-        long id = 0;
-        try { id = obj.ReadField<int>("m_taskId"); } catch { /* best-effort heap read: this field/layout may not be present */ }
+        long? id = null;
+        try { id = AssignedId(obj.ReadField<int>("m_taskId")); } catch { /* best-effort heap read: this field/layout may not be present */ }
 
         string typeName = obj.Type!.Name ?? "?";
 

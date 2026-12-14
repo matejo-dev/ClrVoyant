@@ -79,6 +79,8 @@ public sealed record EvaluateResult(string Result, string Type, int VariablesRef
 public sealed record ExceptionInfo(string TypeName, string Description, string? Details);
 
 /// <summary>A managed Task discovered on the heap (read with ClrMD).
+/// <paramref name="TaskId"/> is <c>Task.Id</c> once the runtime has assigned it, which it does only
+/// when something first reads it; null before that.
 /// <paramref name="AsyncMethod"/> is the method whose async state machine this Task is, when its
 /// name could be recovered; <paramref name="Continuation"/> is the type of what runs when it
 /// completes. <paramref name="StopId"/> is the stop whose heap it was read from: its
@@ -86,7 +88,7 @@ public sealed record ExceptionInfo(string TypeName, string Description, string? 
 /// expands, with get_variables at the same stop, into the async method's <c>this</c>, parameters and
 /// hoisted locals, or into the fields of any other Task (0 until the session issues it).</summary>
 public sealed record TaskInfo(
-    long TaskId,
+    long? TaskId,
     string Address,
     string Status,
     string TypeName,

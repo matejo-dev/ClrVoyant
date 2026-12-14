@@ -95,4 +95,11 @@ public class TaskInspectorUnitTests
     [InlineData("Running", "System.Object")]
     public void A_completed_task_reports_no_continuation(string status, string? reported)
         => Assert.Equal(reported, TaskInspector.ReportedContinuation(status, "System.Object"));
+
+    [Theory]
+    [InlineData(0, null)]  // never read: the runtime has not assigned one
+    [InlineData(1, 1L)]
+    [InlineData(4711, 4711L)]
+    public void A_task_id_is_reported_only_once_assigned(int raw, long? reported)
+        => Assert.Equal(reported, TaskInspector.AssignedId(raw));
 }

@@ -68,6 +68,9 @@ public sealed class TargetRuntimeTests
             // A completed Task has run its continuations: none is reported (the sample has a faulted one).
             var completed = tasks.Where(t => t.Status is "RanToCompletion" or "Faulted" or "Canceled").ToList();
             Assert.Contains(completed, t => t.Status == "Faulted");
+            // An id is reported only where the runtime assigned one: the sample reads the faulted Task's.
+            Assert.All(tasks, t => Assert.NotEqual(0, t.TaskId));
+            Assert.Contains(completed, t => t.Status == "Faulted" && t.TaskId is not null);
             Assert.All(completed, t => Assert.Null(t.Continuation));
 
             var waitingPage = await TaskTools.ListTasks(mgr, inspector, status: "waitingforactivation");
