@@ -12,6 +12,15 @@ project version or the release workflow fails.
 
 ### Fixed
 
+- **`debug_status` and `get_output` no longer pair a new state with old details.** The state
+  came straight from the debugger engine, the details from what the session had recorded, and
+  the engine publishes a state just before the session records its details. A read in that
+  moment could say `Exited` with no exit code and no `message`, or `Stopped` with the previous
+  stop and its `stopId`, as if it were current. A stop, an end or a lost debugger is now reported
+  only together with its details. An end the server causes itself (`debug_stop`, a restart) is
+  also no longer labelled internally as reported by the debugger.
+  ([#66](https://github.com/matejo-dev/ClrVoyant/issues/66))
+
 - **A debuggee that ends without netcoredbg reporting it no longer leaves the session Running
   forever.** With .NET 10 on Linux, the runtime's debugger component inside netcoredbg can wait
   forever on a debuggee that died while one of its events was being dispatched; netcoredbg then
