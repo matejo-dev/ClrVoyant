@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text;
+using ClrVoyant.Core;
 using ClrVoyant.Dap;
 using ClrVoyant.Server;
 using Xunit.Sdk;
@@ -26,6 +27,7 @@ static class DiagTraceHooks
         // #61: no 1 s WMI probe (Describe) while a request waits: WMI costs CPU on the machine exactly
         // while a slow start is being measured. The launch monitor reads the same facts with Toolhelp.
         DiagLaunchMonitor.Install();
+        SessionManager.DiagAfterFailedLaunch = RelaunchAfterTimeout;
         DiagTrace.Children = OperatingSystem.IsWindows() ? DiagLaunchMonitor.ChildrenOf
             : pid => ChildrenOf(ProcessLister.Enumerate().ToArray(), pid).Select(p => p.Pid).ToArray();
         Directory.CreateDirectory(DiagTrace.Dir);
@@ -69,6 +71,25 @@ static class DiagTraceHooks
             }
             Thread.Sleep(250);
         }
+    }
+
+    // #61: after a launch netcoredbg abandoned at its startup limit, launch the same program once more
+    // in a new session, so the launch monitor records a relaunch made right after a timeout (its row
+    // is marked in the test column), then end that session. The failing test still sees its own
+    // failure. Not for the two tests that make the timeout on purpose: one holds the program it finds
+    // under netcoredbg, and would hold the relaunch too.
+    static async Task RelaunchAfterTimeout(SessionManager mgr, LaunchRequest req, Exception failure)
+    {
+        if (!failure.Message.StartsWith(DapEngine.StartupTimeoutMessage, StringComparison.Ordinal)) return;
+        string test = DiagTrace.CurrentTest ?? "?";
+        if (test.StartsWith("LaunchErrorTests.", StringComparison.Ordinal) || test.StartsWith("LaunchedProgramEndsTests.", StringComparison.Ordinal)) return;
+        DiagTrace.CurrentTest = test + " [diag relaunch after timeout]";
+        try
+        {
+            var s = await mgr.LaunchAsync(req);
+            try { await mgr.StopAsync(s.SessionId); } catch { /* diagnostic */ }
+        }
+        finally { DiagTrace.CurrentTest = test; }
     }
 
     static string Counters()

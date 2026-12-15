@@ -36,7 +36,25 @@ public sealed class SessionManager : IAsyncDisposable
     /// caches in other layers hook this to drop their entry for the pid.</summary>
     public event Action<int>? DebuggeeEnded;
 
-    public Task<SessionInfo> LaunchAsync(LaunchRequest req, CancellationToken ct = default)
+    public async Task<SessionInfo> LaunchAsync(LaunchRequest req, CancellationToken ct = default)
+    {
+        try { return await LaunchOnceAsync(req, ct); }
+        catch (Exception ex) when (DiagAfterFailedLaunch is not null && !DiagRelaunching.Value)
+        {
+            // DIAGNOSTIC ONLY (not for merge, #61): let the tests measure a relaunch made right after
+            // this failure, then report the original failure unchanged.
+            DiagRelaunching.Value = true;
+            try { await DiagAfterFailedLaunch(this, req, ex); } catch { /* diagnostic */ }
+            finally { DiagRelaunching.Value = false; }
+            throw;
+        }
+    }
+
+    /// <summary>DIAGNOSTIC ONLY (not for merge, #61): set by the tests.</summary>
+    public static Func<SessionManager, LaunchRequest, Exception, Task>? DiagAfterFailedLaunch { get; set; }
+    static readonly AsyncLocal<bool> DiagRelaunching = new();
+
+    Task<SessionInfo> LaunchOnceAsync(LaunchRequest req, CancellationToken ct)
     {
         ValidateEnv(req.Env);
         // A failed launch has already started a debuggee (or may have): end it.
