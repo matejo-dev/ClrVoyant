@@ -2,15 +2,15 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <!-- Run on the NEWEST installed desktop runtime, not the 8.0 it is compiled for:
-         newer WinForms runtimes put a managed-but-not-IL frame (the ShowWindow
-         P/Invoke) on the stack this target breaks on, which is exactly the case the
-         integration test guards. Built against net8.0 so any supported SDK builds it. -->
-    <RollForward>LatestMajor</RollForward>
+    <!-- .NET 10, the newest runtime ClrVoyant supports, and no roll-forward to a newer
+         major: its WinForms puts a managed-but-not-IL frame (the ShowWindow P/Invoke) on
+         the stack this target breaks on, which is exactly the case the integration test
+         guards. Rolling forward ran it on .NET 11 wherever that was installed (the
+         windows-latest runners), outside the supported range (#61). -->
     <!-- Windows-only target, but part of the solution: lets `dotnet build
          ClrVoyant.slnx` still succeed on Linux (it compiles; it only RUNS on Windows). -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>

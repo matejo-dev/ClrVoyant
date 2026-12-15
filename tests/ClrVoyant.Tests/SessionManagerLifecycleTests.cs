@@ -77,6 +77,58 @@ public class SessionManagerLifecycleTests
         Assert.Null(await rig.Mgr.WaitForAnyStopAsync(Short));
     }
 
+    // ---- a launch abandoned at the debugger's startup limit is made once more (#61) ----
+
+    [Fact]
+    public async Task A_launch_abandoned_at_the_startup_limit_is_ended_and_made_again_in_a_new_engine_once()
+    {
+        var rig = new Rig();
+        rig.Configure = f =>
+        {
+            f.LaunchFailure = new LaunchAbandonedException("abandoned");
+            rig.Configure = null; // only the first engine fails
+        };
+
+        var info = await rig.Mgr.LaunchAsync(new LaunchRequest("slow.dll"));
+
+        Assert.Equal(2, rig.Engines.Count);
+        var first = rig.Engines[0];
+        Assert.Equal(1, first.DisposeCalls);
+        Assert.True(first.LastTerminateDebuggee); // the copy the first launch started is ended
+        Assert.Equal(SessionState.Running, info.State);
+        Assert.Equal(SessionManager.RelaunchedNote, info.Message);
+        Assert.Equal(info.SessionId, Assert.Single(rig.Mgr.List()).SessionId);
+        Assert.Null(Assert.Single(rig.Mgr.List()).Message); // the note is in the launch's answer only
+        Assert.Equal(info.SessionId, rig.Mgr.Resolve(null).Id);
+    }
+
+    [Fact]
+    public async Task A_launch_abandoned_twice_says_both_attempts_were_abandoned_and_leaves_nothing()
+    {
+        var rig = new Rig();
+        rig.Configure = f => f.LaunchFailure = new LaunchAbandonedException("abandoned (0x80004005).");
+
+        var ex = await Assert.ThrowsAsync<LaunchAbandonedException>(() => rig.Mgr.LaunchAsync(new LaunchRequest("notdotnet.exe")));
+
+        Assert.StartsWith("abandoned (0x80004005).", ex.Message);
+        Assert.Contains("made twice", ex.Message);
+        Assert.Equal(2, Assert.IsType<AggregateException>(ex.InnerException).InnerExceptions.Count);
+        Assert.Equal(2, rig.Engines.Count); // once more, not more
+        Assert.All(rig.Engines, e => { Assert.Equal(1, e.DisposeCalls); Assert.True(e.LastTerminateDebuggee); });
+        Assert.Empty(rig.Mgr.List());
+    }
+
+    [Fact]
+    public async Task Any_other_launch_failure_is_not_retried()
+    {
+        var rig = new Rig();
+        rig.Configure = f => f.LaunchFailure = new InvalidOperationException("netcoredbg refused the launch");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Mgr.LaunchAsync(new LaunchRequest("x.dll")));
+
+        Assert.Single(rig.Engines);
+    }
+
     // ---- restart ----
 
     [Fact]

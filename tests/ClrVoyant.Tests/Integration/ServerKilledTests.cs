@@ -65,14 +65,20 @@ public class ServerKilledTests
     internal static bool Ends(Process p, out string seen)
     {
         var bound = Stopwatch.StartNew();
-        while (true)
+        while (!HasEnded(p, out seen))
         {
-            if (p.HasExited) { seen = "exited"; return true; }
-            seen = ProcStatus(p.Id);
-            if (seen.StartsWith("gone", StringComparison.Ordinal) || seen.StartsWith("State: Z", StringComparison.Ordinal)) return true;
             if (bound.ElapsedMilliseconds > BoundMs) return false;
             Thread.Sleep(100);
         }
+        return true;
+    }
+
+    /// <summary>Whether <paramref name="p"/> has ended now: exited, gone, or a zombie on Linux.</summary>
+    internal static bool HasEnded(Process p, out string seen)
+    {
+        if (p.HasExited) { seen = "exited"; return true; }
+        seen = ProcStatus(p.Id);
+        return seen.StartsWith("gone", StringComparison.Ordinal) || seen.StartsWith("State: Z", StringComparison.Ordinal);
     }
 
     // The State and PPid lines of /proc/<pid>/status on Linux, "gone" when it no longer exists,

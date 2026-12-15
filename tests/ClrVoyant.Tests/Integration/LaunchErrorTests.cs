@@ -24,7 +24,7 @@ public class LaunchErrorTests
     }
 
     [Fact]
-    public async Task A_file_that_is_not_a_dotnet_program_is_abandoned_after_5_s_and_the_error_says_why()
+    public async Task A_file_that_is_not_a_dotnet_program_is_abandoned_twice_5_s_each_and_the_error_says_why()
     {
         string notAProgram = Path.Combine(Path.GetTempPath(), $"clrvoyant-not-a-program-{Guid.NewGuid():N}.dll");
         File.WriteAllText(notAProgram, "not a .NET assembly");
@@ -33,11 +33,12 @@ public class LaunchErrorTests
             await using var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg));
             var clock = Stopwatch.StartNew();
 
-            var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => LifecycleTools.DebugLaunch(mgr, notAProgram));
+            var ex = await Assert.ThrowsAsync<LaunchAbandonedException>(() => LifecycleTools.DebugLaunch(mgr, notAProgram));
 
             Assert.StartsWith(DapEngine.StartupTimeoutMessage, ex.Message);
             Assert.Contains("0x80004005", ex.Message);
-            Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(4.5), $"abandoned after {clock.Elapsed}, before netcoredbg's 5 s wait");
+            Assert.Contains("made twice", ex.Message); // a launch abandoned at the limit is made once more
+            Assert.True(clock.Elapsed >= TimeSpan.FromSeconds(9), $"abandoned after {clock.Elapsed}, before two of netcoredbg's 5 s waits");
             Assert.Empty(LifecycleTools.ListSessions(mgr));
         }
         finally { File.Delete(notAProgram); }

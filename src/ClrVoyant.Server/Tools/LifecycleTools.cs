@@ -17,7 +17,7 @@ public static class LifecycleTools
     public static string GetDebugInstructions() => DebugInstructions.Text;
 
     [McpServerTool(Name = "debug_launch", Title = "Launch a .NET program under the debugger", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Launch a built .NET (.dll) under the debugger and start a new debug session. Build the project first; pass the path to the output assembly. Optionally set environment variables for the debuggee with 'env'. Returns the new session's id, pid and state.")]
+    [Description("Launch a built .NET (.dll) under the debugger and start a new debug session. Build the project first; pass the path to the output assembly. Optionally set environment variables for the debuggee with 'env'. Returns the new session's id, pid and state, and a message when the debugger abandoned the first launch at its startup limit and the program was launched again.")]
     public static Task<SessionInfo> DebugLaunch(
         SessionManager sessions,
         [Description("Full path to the built .dll to launch.")] string program,

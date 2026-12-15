@@ -22,7 +22,7 @@ public sealed class TargetRuntimeTests
         var mgr = new SessionManager(() => new DapEngine(TestPaths.Netcoredbg));
         try
         {
-            await LaunchAsync(mgr, tfm);
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
 
             var stop = await ExecutionTools.Continue(mgr, null, 30000);
@@ -51,7 +51,7 @@ public sealed class TargetRuntimeTests
         using var inspector = new TaskInspector();
         try
         {
-            await LaunchAsync(mgr, tfm);
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
             var stop = await ExecutionTools.Continue(mgr, null, 30000);
             StopAssert.Stopped(mgr, stop);
@@ -109,7 +109,7 @@ public sealed class TargetRuntimeTests
         using var inspector = new TaskInspector();
         try
         {
-            await LaunchAsync(mgr, tfm);
+            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
             await BreakpointTools.SetBreakpoint(mgr, TestPaths.SampleAppSrc, TestPaths.BreakpointLine);
             StopAssert.Stopped(mgr, await ExecutionTools.Continue(mgr, null, 30000));
 
@@ -203,20 +203,6 @@ public sealed class TargetRuntimeTests
             Assert.Null(await TaskTools.GetTask(mgr, inspector, notATask));
         }
         finally { await Cleanup(mgr); }
-    }
-
-    /// <summary>Launch the sample built for <paramref name="tfm"/>, once more if netcoredbg abandoned the
-    /// first launch after its fixed 5 s startup wait. These tests are often the first to start the
-    /// net8.0 and net9.0 runtimes on a CI runner, and that cold start has gone over 5 s on busy runners
-    /// (a rerun passed). What they test begins after the launch; the error itself is covered in
-    /// LaunchErrorTests. Any other failure, or a second timeout, fails the test.</summary>
-    static async Task LaunchAsync(SessionManager mgr, string tfm)
-    {
-        try { await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm)); }
-        catch (InvalidOperationException ex) when (ex.Message.StartsWith(DapEngine.StartupTimeoutMessage, StringComparison.Ordinal))
-        {
-            await LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDllFor(tfm));
-        }
     }
 
     static async Task Cleanup(SessionManager mgr)

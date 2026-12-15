@@ -34,6 +34,8 @@ public interface IDebugEngine : IAsyncDisposable
     event Action<DebugOutput>? Output;
 
     // --- Lifecycle ---
+    /// <summary>Launch the program under the debugger. Throws <see cref="LaunchAbandonedException"/>
+    /// when the debugger abandoned the launch at its startup limit.</summary>
     Task LaunchAsync(LaunchRequest request, CancellationToken ct = default);
     Task AttachAsync(int pid, CancellationToken ct = default);
     /// <summary>End the session. With <paramref name="terminateDebuggee"/> the debuggee
