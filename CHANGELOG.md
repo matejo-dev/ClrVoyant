@@ -10,6 +10,97 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Breaking
+
+- **`debug_stop` with `terminate: false` no longer claims to leave a launched program running: it
+  ends it, and says so.** Leaving a process running is now offered only for one the session
+  attached to. On Windows netcoredbg ended a launched program when it detached, whatever was
+  asked; on Linux the program was usually killed with netcoredbg, and when it was not, it kept
+  running with its console going nowhere. A launched program is now ended as with
+  `terminate: true`, on every OS; the answer is `stopped` followed by a note
+  that says why. To keep a program running after debugging, start it yourself and attach to it.
+  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62))
+
+- **`taskId` is absent until the runtime has assigned one.** The runtime assigns `Task.Id`
+  only when something first reads it, so on most Tasks the field is still 0, which
+  `list_tasks` and `get_task` reported as `"taskId": 0`. It is now omitted then.
+  ([#27](https://github.com/matejo-dev/ClrVoyant/issues/27))
+
+- **A completed Task no longer reports `"continuation":"System.Object"`.** On completion the
+  runtime replaces a Task's continuation with a sentinel object; `list_tasks` and `get_task`
+  reported its type as if something would run. They now omit `continuation` on a completed
+  Task, as `get_async_graph` already reported it as `completed`.
+  ([#23](https://github.com/matejo-dev/ClrVoyant/issues/23))
+
+### Added
+
+- **Tell a busy process from an idle one.** `debug_status` reports the processor time the
+  debuggee has used (`cpuTimeMs`) and the time of the read (`readAt`); `get_output` reports
+  the time of the read and when output last arrived (`lastOutputAt`). Two reads a few seconds
+  apart now say whether a process that does not stop is computing or waiting, and how long it
+  has been silent: before, "no output for 2 s" and "no output for 2 min" looked the same. The
+  guidance says to wait with `wait_for_any_stop(timeoutMs)`, which resumes nothing, rather
+  than with `continue` (GitHub issue #26).
+
+- **`continue` and `step_*` say when the timeout ended the wait.** Their result carries
+  `timedOut: true` in that case, as `wait_for_any_stop` already did. It used to be a bare
+  `{"state":"Running"}`, the same answer as any other while the target runs, so a caller that
+  read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
+  timeout (GitHub issue #22).
+
+- **`asyncType` names the type an async method is written in.** `asyncMethod` alone gave
+  `GetPriceAsync` for two different types' `GetPriceAsync`, so a chain going through both
+  read as one method re-entering itself. Tasks from `list_tasks`, `get_task`,
+  `get_async_graph` and `get_async_callstack` now also carry the declaring type, with its
+  namespace; an async lambda gets the type it is written in.
+  ([#25](https://github.com/matejo-dev/ClrVoyant/issues/25))
+
+- **`get_async_graph` takes a `status` filter**, as `list_tasks` does. In a hung process
+  most of the graph is completed Tasks not yet collected; `status=WaitingForActivation`
+  keeps the pending ones, and `total` counts the matches.
+  ([#24](https://github.com/matejo-dev/ClrVoyant/issues/24))
+
+- **Read what a suspended async method holds.** Every Task returned by `list_tasks`,
+  `get_task`, `get_async_graph` and `get_async_callstack` carries a `variablesReference`.
+  `get_variables` on it lists the method's `this`, parameters and hoisted locals, or a plain
+  Task's fields, and walks on from there. A method parked at an `await` has no stack frame,
+  so until now its state could only be seen by breaking in it on a rerun. These variables
+  are read from the heap at the stop: fields only, no getter runs, each object carries its
+  `address`, fields the debugger hides (such as a primary constructor's captures) are
+  listed, and the page has a `total`. It works the same on a launched or an attached
+  process, on Windows and Linux. See [ADR-0014](docs/adr/0014-heap-backed-variables.md).
+  ([#19](https://github.com/matejo-dev/ClrVoyant/issues/19))
+
+### Changed
+
+- **A rejected `evaluate` says why.** netcoredbg often answers a bare HRESULT (`error: 0x80070057`,
+  `error: 0x80004005`) that says neither what was rejected nor what to try. The error now gives
+  the cause measured for each code: no method matches a call (wrong name or argument count, or
+  an argument not exactly of the parameter's type, since netcoredbg converts none, not even to
+  `object`, or a generic method whose type arguments are not written; also `nameof`), or a call
+  it cannot resolve (a type without its namespace, an unknown name, a type whose assembly the
+  target has not loaded yet). A syntax kind the evaluator lacks is named with what it does accept,
+  and the tool description, the playbook and `docs/tools.md` say which subset of C# it evaluates
+  (GitHub issue #28).
+
+- **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
+  object's properties, netcoredbg calls their getters in the debuggee, and a getter can
+  change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
+  set `get_variables` against `evaluate` as if it ran nothing, and both tools were marked
+  read-only. The guidance and descriptions now say what runs, and both tools are marked
+  not read-only, non-destructive, non-idempotent: a client that asks before running tools
+  that are not read-only now asks for these two as well. netcoredbg 3.2.0 has no option to
+  list children without calling getters. ([#20](https://github.com/matejo-dev/ClrVoyant/issues/20))
+
+- **A GitHub Release is created only once its version is installable from NuGet.org.**
+  The release workflow used to create it seconds after the push, while NuGet.org was
+  still validating and indexing the package (about 25 minutes for 0.4.0), so an install
+  right after a release, or a rebuild triggered by it, would get the previous version. The
+  workflow now waits up to 60 minutes; if that runs out, re-running the job finishes
+  the release.
+
 ### Fixed
 
 - **A launch netcoredbg abandons at its 5 s startup limit is made once more.** netcoredbg gives
@@ -92,92 +183,6 @@ project version or the release workflow fails.
   else another one; the whole process stops either way. A `threadId` that is no longer a thread
   of the target is refused before anything is sent, with the live ids to choose from, and a pause
   the debugger still refuses says what to try (GitHub issue #21).
-
-### Added
-
-- **Tell a busy process from an idle one.** `debug_status` reports the processor time the
-  debuggee has used (`cpuTimeMs`) and the time of the read (`readAt`); `get_output` reports
-  the time of the read and when output last arrived (`lastOutputAt`). Two reads a few seconds
-  apart now say whether a process that does not stop is computing or waiting, and how long it
-  has been silent: before, "no output for 2 s" and "no output for 2 min" looked the same. The
-  guidance says to wait with `wait_for_any_stop(timeoutMs)`, which resumes nothing, rather
-  than with `continue` (GitHub issue #26).
-
-- **`continue` and `step_*` say when the timeout ended the wait.** Their result carries
-  `timedOut: true` in that case, as `wait_for_any_stop` already did. It used to be a bare
-  `{"state":"Running"}`, the same answer as any other while the target runs, so a caller that
-  read "the breakpoint was not hit in 20 s" from it had to remember that it had asked for a
-  timeout (GitHub issue #22).
-
-- **`asyncType` names the type an async method is written in.** `asyncMethod` alone gave
-  `GetPriceAsync` for two different types' `GetPriceAsync`, so a chain going through both
-  read as one method re-entering itself. Tasks from `list_tasks`, `get_task`,
-  `get_async_graph` and `get_async_callstack` now also carry the declaring type, with its
-  namespace; an async lambda gets the type it is written in.
-  ([#25](https://github.com/matejo-dev/ClrVoyant/issues/25))
-
-- **`get_async_graph` takes a `status` filter**, as `list_tasks` does. In a hung process
-  most of the graph is completed Tasks not yet collected; `status=WaitingForActivation`
-  keeps the pending ones, and `total` counts the matches.
-  ([#24](https://github.com/matejo-dev/ClrVoyant/issues/24))
-
-- **Read what a suspended async method holds.** Every Task returned by `list_tasks`,
-  `get_task`, `get_async_graph` and `get_async_callstack` carries a `variablesReference`.
-  `get_variables` on it lists the method's `this`, parameters and hoisted locals, or a plain
-  Task's fields, and walks on from there. A method parked at an `await` has no stack frame,
-  so until now its state could only be seen by breaking in it on a rerun. These variables
-  are read from the heap at the stop: fields only, no getter runs, each object carries its
-  `address`, fields the debugger hides (such as a primary constructor's captures) are
-  listed, and the page has a `total`. It works the same on a launched or an attached
-  process, on Windows and Linux. See [ADR-0014](docs/adr/0014-heap-backed-variables.md).
-  ([#19](https://github.com/matejo-dev/ClrVoyant/issues/19))
-
-### Changed
-
-- **`debug_stop` with `terminate: false` no longer claims to leave a launched program running: it
-  ends it, and says so.** Leaving a process running is now offered only for one the session
-  attached to. On Windows netcoredbg ended a launched program when it detached, whatever was
-  asked; on Linux the program was usually killed with netcoredbg, and when it was not, it kept
-  running with its console going nowhere. A launched program is now ended as with
-  `terminate: true`, on every OS; the answer is `stopped` followed by a note
-  that says why. To keep a program running after debugging, start it yourself and attach to it.
-  ([#62](https://github.com/matejo-dev/ClrVoyant/issues/62))
-
-- **`taskId` is absent until the runtime has assigned one.** The runtime assigns `Task.Id`
-  only when something first reads it, so on most Tasks the field is still 0, which
-  `list_tasks` and `get_task` reported as `"taskId": 0`. It is now omitted then.
-  ([#27](https://github.com/matejo-dev/ClrVoyant/issues/27))
-- **A completed Task no longer reports `"continuation":"System.Object"`.** On completion the
-  runtime replaces a Task's continuation with a sentinel object; `list_tasks` and `get_task`
-  reported its type as if something would run. They now omit `continuation` on a completed
-  Task, as `get_async_graph` already reported it as `completed`.
-  ([#23](https://github.com/matejo-dev/ClrVoyant/issues/23))
-
-- **A rejected `evaluate` says why.** netcoredbg often answers a bare HRESULT (`error: 0x80070057`,
-  `error: 0x80004005`) that says neither what was rejected nor what to try. The error now gives
-  the cause measured for each code: no method matches a call (wrong name or argument count, or
-  an argument not exactly of the parameter's type, since netcoredbg converts none, not even to
-  `object`, or a generic method whose type arguments are not written; also `nameof`), or a call
-  it cannot resolve (a type without its namespace, an unknown name, a type whose assembly the
-  target has not loaded yet). A syntax kind the evaluator lacks is named with what it does accept,
-  and the tool description, the playbook and `docs/tools.md` say which subset of C# it evaluates
-  (GitHub issue #28).
-
-- **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
-  object's properties, netcoredbg calls their getters in the debuggee, and a getter can
-  change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
-  set `get_variables` against `evaluate` as if it ran nothing, and both tools were marked
-  read-only. The guidance and descriptions now say what runs, and both tools are marked
-  not read-only, non-destructive, non-idempotent: a client that asks before running tools
-  that are not read-only now asks for these two as well. netcoredbg 3.2.0 has no option to
-  list children without calling getters. ([#20](https://github.com/matejo-dev/ClrVoyant/issues/20))
-
-- **A GitHub Release is created only once its version is installable from NuGet.org.**
-  The release workflow used to create it seconds after the push, while NuGet.org was
-  still validating and indexing the package (about 25 minutes for 0.4.0), so an install
-  right after a release, or a rebuild triggered by it, would get the previous version. The
-  workflow now waits up to 60 minutes; if that runs out, re-running the job finishes
-  the release.
 
 ## [0.4.0] - 2026-12-14
 
@@ -392,7 +397,8 @@ project version or the release workflow fails.
 
 First release.
 
-[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.2.1...v0.3.0
