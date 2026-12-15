@@ -1,0 +1,145 @@
+name: Windows launch startup timeline, #61 (do not merge)
+
+# DIAGNOSTIC ONLY, never to merge: measures where a launch's time goes on windows-latest when
+# netcoredbg abandons it at its fixed 5 s startup wait (#61). Each job runs the CI test command
+# twice: iteration 1 on a fresh runner, as CI does (no runtime started yet), iteration 2 warm.
+# Every launch gets a timeline (tests/ClrVoyant.Tests/DiagLaunchMonitor.cs) in launches.tsv;
+# the job adds what the machine was doing (perf counters, Defender) and which runtimes the job
+# itself installed.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    name: suite x2 with launch timelines (shard ${{ matrix.shard }})
+    steps:
+      - name: Machine before setup
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force diag | Out-Null
+          [DateTime]::UtcNow.ToString('o') | Out-File diag/job-start.txt
+          & {
+            "job start utc: $([DateTime]::UtcNow.ToString('o'))"
+            "image: $env:ImageOS $env:ImageVersion"
+            Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List | Out-String
+            Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory | Format-List | Out-String
+            Get-PhysicalDisk | Select-Object FriendlyName, MediaType, BusType, Size | Format-Table -AutoSize | Out-String -Width 300
+            "== runtimes preinstalled on the image"
+            dotnet --list-runtimes
+            "== Defender"
+            try { Get-MpComputerStatus | Select-Object AMServiceEnabled, AntivirusEnabled, RealTimeProtectionEnabled, OnAccessProtectionEnabled, IoavProtectionEnabled, BehaviorMonitorEnabled, AMProductVersion, AMRunningMode | Format-List | Out-String } catch { "Get-MpComputerStatus failed: $_" }
+            try { Get-MpPreference | Select-Object DisableRealtimeMonitoring, DisableIOAVProtection, DisableBehaviorMonitoring, ExclusionPath, ExclusionProcess, ExclusionExtension | Format-List | Out-String -Width 300 } catch { "Get-MpPreference failed: $_" }
+            "== top processes by CPU at job start"
+            Get-Process | Sort-Object CPU -Descending | Select-Object -First 15 Name, Id, CPU, StartTime | Format-Table -AutoSize | Out-String -Width 300
+          } *> diag/machine.txt
+          Get-Content diag/machine.txt
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            9.0.x
+            8.0.x
+      - name: Cache netcoredbg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: tools/netcoredbg
+          key: netcoredbg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Directory.Build.props') }}
+      - name: Runtimes after setup (which ones this job wrote)
+        shell: pwsh
+        run: |
+          & {
+            dotnet --list-runtimes
+            "== Microsoft.NETCore.App folders: when coreclr.dll was written"
+            Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.NETCore.App" -Directory | ForEach-Object {
+              $c = Join-Path $_.FullName coreclr.dll
+              if (Test-Path $c) { $i = Get-Item $c; "$($_.Name) coreclr created=$($i.CreationTimeUtc.ToString('o')) written=$($i.LastWriteTimeUtc.ToString('o'))" }
+            }
+            "== Microsoft.WindowsDesktop.App folders"
+            Get-ChildItem "$env:ProgramFiles\dotnet\shared\Microsoft.WindowsDesktop.App" -Directory -ErrorAction SilentlyContinue | ForEach-Object { "$($_.Name) created=$($_.CreationTimeUtc.ToString('o'))" }
+          } *> diag/runtimes.txt
+          Get-Content diag/runtimes.txt
+      # Same command as the CI Test step. Perf counters every second for the whole run. When
+      # Defender's real-time protection is on, odd shards also record Defender's scans
+      # (New-MpPerformanceRecording) during iteration 1; even shards are the control for any
+      # cost that recording adds.
+      - name: Suite, twice, with launch timelines
+        shell: pwsh
+        env:
+          CLRVOYANT_PACKAGING_TESTS: '1'
+          CLRVOYANT_REQUIRE_TARGET_RUNTIMES: '1'
+          SHARD: ${{ matrix.shard }}
+        run: |
+          $counters = '\Processor(_Total)\% Processor Time', '\Process(MsMpEng)\% Processor Time',
+            '\PhysicalDisk(_Total)\Disk Reads/sec', '\PhysicalDisk(_Total)\Disk Read Bytes/sec',
+            '\PhysicalDisk(_Total)\Avg. Disk sec/Read', '\PhysicalDisk(_Total)\Current Disk Queue Length',
+            '\Memory\Page Reads/sec', '\Memory\Available MBytes', '\System\Processor Queue Length'
+          $perfArgs = @($counters | ForEach-Object { "`"$_`"" }) + @('-si', '1', '-f', 'CSV', '-o', "`"$PWD\diag\perf.csv`"", '-y')
+          $perf = Start-Process typeperf -ArgumentList $perfArgs -PassThru -WindowStyle Hidden
+          $rec = $null
+          $rtp = try { (Get-MpComputerStatus).RealTimeProtectionEnabled } catch { $false }
+          if ($rtp -and [int]$env:SHARD % 2 -eq 1) {
+            $rec = Start-Process pwsh -ArgumentList '-NoProfile', '-Command', "New-MpPerformanceRecording -RecordTo '$PWD\diag\defender.etl' -Seconds 300 *> '$PWD\diag\defender-record.log'" -PassThru -WindowStyle Hidden
+            Start-Sleep -Seconds 5
+          }
+          "defender real-time=$rtp recording=$([bool]$rec)" | Tee-Object -Append diag/iterations.txt
+          foreach ($i in 1..2) {
+            New-Item -ItemType Directory -Force "diag/iter$i" | Out-Null
+            $env:CLRVOYANT_DIAG_ITER = "$i"
+            $env:CLRVOYANT_DIAG_TRACE_DIR = "$PWD/diag/iter$i/trace"
+            "iteration $i start utc $([DateTime]::UtcNow.ToString('o'))" | Tee-Object -Append diag/iterations.txt
+            dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release `
+              --settings coverlet.runsettings --collect:"XPlat Code Coverage" `
+              --logger "trx;LogFileName=test-results.trx" --results-directory "diag/iter$i/results" `
+              --blame-hang-timeout 10m --blame-hang-dump-type none *> "diag/iter$i/test.log"
+            "iteration $i rc=$LASTEXITCODE end utc $([DateTime]::UtcNow.ToString('o'))" | Tee-Object -Append diag/iterations.txt
+            Select-String -Path "diag/iter$i/test.log" -Pattern '^\s+Failed |Passed!|Failed!' | ForEach-Object { $_.Line }
+            if ($i -eq 1 -and $rec) {
+              # The recording covers the cold iteration (build + suite); let it finish writing.
+              $rec | Wait-Process -Timeout 330 -ErrorAction SilentlyContinue
+              "defender recording ended utc $([DateTime]::UtcNow.ToString('o'))" | Tee-Object -Append diag/iterations.txt
+            }
+          }
+          Stop-Process -Id $perf.Id -ErrorAction SilentlyContinue
+          exit 0
+      - name: Defender during the job
+        if: always()
+        shell: pwsh
+        run: |
+          $start = [DateTime]::Parse((Get-Content diag/job-start.txt)).ToLocalTime()
+          & {
+            try {
+              Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; StartTime = $start } -ErrorAction Stop |
+                ForEach-Object { "$($_.TimeCreated.ToUniversalTime().ToString('o')) id=$($_.Id) $(($_.Message -split "`n")[0])" }
+            } catch { "no Defender events: $_" }
+            if (Test-Path diag/defender.etl) {
+              "== Defender performance report (iteration 1)"
+              try { Get-MpPerformanceReport -Path diag/defender.etl -TopFiles 40 -TopProcesses 15 -TopExtensions 10 -TopScansPerFile 3 | Out-String -Width 400 } catch { "report failed: $_" }
+            }
+          } *> diag/defender.txt
+          Get-Content diag/defender.txt | Select-Object -First 80
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: launch-timeline-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: |
+            diag/*.txt
+            diag/*.log
+            diag/*.csv
+            diag/**/trace/**
+            diag/**/test.log
+            diag/**/*.trx
+          retention-days: 7
