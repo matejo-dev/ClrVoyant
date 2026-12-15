@@ -26,7 +26,7 @@ public class SessionUnreportedExitTests
 
         var resume = s.ContinueAsync(null, TimeSpan.FromSeconds(30));
         await fake.ResumeCalledAsync();
-        fake.RaiseExited(null, reportedByDebugger: false);
+        fake.RaiseExited(null, ExitSource.ProcessWatch);
         var outcome = await resume.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal(SessionState.Exited, outcome.State);
@@ -36,6 +36,25 @@ public class SessionUnreportedExitTests
         Assert.Contains("debug_stop", outcome.Message);
     }
 
+    // An end this server causes (debug_stop while a continue waits) is not netcoredbg's failure:
+    // nothing about netcoredbg is said, anywhere the state is read (#66).
+    [Fact]
+    public async Task An_end_the_server_caused_says_nothing_about_netcoredbg()
+    {
+        var (fake, s) = Running();
+        fake.StopOnResume = null;
+
+        var resume = s.ContinueAsync(null, TimeSpan.FromSeconds(30));
+        await fake.ResumeCalledAsync();
+        await fake.TerminateAsync(terminateDebuggee: true); // what ending the session does
+        var outcome = await resume.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(SessionState.Exited, outcome.State);
+        Assert.Null(outcome.Message);
+        Assert.Null(s.ToInfo().Message);
+        Assert.Null(s.GetOutput(100).Message);
+    }
+
     [Fact]
     public void Status_and_output_carry_the_message_and_a_spontaneous_exit_carries_it_too()
     {
@@ -43,7 +62,7 @@ public class SessionUnreportedExitTests
         SessionStop? spontaneous = null;
         s.SpontaneousStop += (_, stop, _) => spontaneous = stop;
 
-        fake.RaiseExited(null, reportedByDebugger: false);
+        fake.RaiseExited(null, ExitSource.ProcessWatch);
 
         var info = s.ToInfo();
         Assert.Equal(SessionState.Exited, info.State);
@@ -61,7 +80,7 @@ public class SessionUnreportedExitTests
         int spontaneous = 0;
         s.SpontaneousStop += (_, _, _) => spontaneous++;
 
-        fake.RaiseExited(null, reportedByDebugger: false);
+        fake.RaiseExited(null, ExitSource.ProcessWatch);
         fake.RaiseLateExitCode(5);
 
         Assert.Equal(5, s.ExitCode);

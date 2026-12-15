@@ -189,7 +189,7 @@ public sealed class Session : IAsyncDisposable
         lock (_gate)
         {
             _exitCode = exit.ExitCode;
-            _exitUnreported = !exit.ReportedByDebugger;
+            _exitUnreported = exit.Source == ExitSource.ProcessWatch;
             message = ExitMessageLocked();
             seq = StopId;
             waiter = TakeWaiterLocked();

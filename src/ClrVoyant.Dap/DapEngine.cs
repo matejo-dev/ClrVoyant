@@ -81,8 +81,8 @@ public sealed class DapEngine : IDebugEngine
             OnEnded(body.ValueKind == JsonValueKind.Object
                 && body.TryGetProperty("exitCode", out var code)
                 && code.ValueKind == JsonValueKind.Number
-                && code.TryGetInt32(out int exitCode) ? exitCode : null);
-        _client.TerminatedEvent += _ => OnEnded(null);
+                && code.TryGetInt32(out int exitCode) ? exitCode : null, ExitSource.Debugger);
+        _client.TerminatedEvent += _ => OnEnded(null, ExitSource.Debugger);
         // A dead adapter before the debuggee's end was reported leaves the session in an
         // unknown state; say so, so a waiting resume does not sit out its whole timeout.
         _client.ConnectionClosed += cause =>
@@ -109,7 +109,7 @@ public sealed class DapEngine : IDebugEngine
         };
     }
 
-    void OnEnded(int? exitCode, bool reportedByDebugger = true)
+    void OnEnded(int? exitCode, ExitSource source)
     {
         lock (_endGate)
         {
@@ -117,18 +117,18 @@ public sealed class DapEngine : IDebugEngine
             {
                 // An end only the watcher saw is not news once the session is being ended on
                 // purpose or has already lost its debugger.
-                if (!reportedByDebugger && (_ending || _faultRaised == 1)) return;
+                if (source == ExitSource.ProcessWatch && (_ending || _faultRaised == 1)) return;
                 _state = SessionState.Exited;
                 _exitRaised = 1;
-                _endedUnreported = !reportedByDebugger;
-                Exited?.Invoke(new DebuggeeExit(exitCode, reportedByDebugger));
+                _endedUnreported = source == ExitSource.ProcessWatch;
+                Exited?.Invoke(new DebuggeeExit(exitCode, source));
             }
             else
             {
                 _state = SessionState.Exited;
                 // netcoredbg reported, after all, the end the watcher had already reported: keep its
                 // exit code, without a second end.
-                if (reportedByDebugger && exitCode is int code && _endedUnreported && !_lateCodeRaised)
+                if (source == ExitSource.Debugger && exitCode is int code && _endedUnreported && !_lateCodeRaised)
                 {
                     _lateCodeRaised = true;
                     LateExitCode?.Invoke(code);
@@ -164,7 +164,7 @@ public sealed class DapEngine : IDebugEngine
                     await Task.Delay(WatchInterval, ct);
                 if (Volatile.Read(ref _exitRaised) == 1) return;
                 await Task.Delay(UnreportedExitGrace, ct);
-                OnEnded(null, reportedByDebugger: false);
+                OnEnded(null, ExitSource.ProcessWatch);
             }
             catch (OperationCanceledException) { /* the session ended first */ }
         }
@@ -343,8 +343,9 @@ public sealed class DapEngine : IDebugEngine
             catch { /* adapter already gone, wedged, or cancelled: the caller disposes the engine, which kills it */ }
         }
         // Whatever the adapter did, the session is over: report it once (the code, if
-        // netcoredbg sent 'exited' during the disconnect, was already reported).
-        OnEnded(null);
+        // netcoredbg sent 'exited' during the disconnect, was already reported). An end reported
+        // only here is this server's doing, not one the debugger failed to report.
+        OnEnded(null, ExitSource.SessionEnd);
     }
 
     // --- Breakpoints ---

@@ -46,9 +46,22 @@ public sealed record FunctionBreakpoint(
 public sealed record StopOutcome(SessionState State, StopLocation? Stop, int? ExitCode = null, string? Message = null, bool? TimedOut = null);
 
 /// <summary>How a debuggee ended, as an engine reports it once. <paramref name="ExitCode"/> is known
-/// only when the debugger reported it. <paramref name="ReportedByDebugger"/> is false when the
-/// debugger never reported the end and the engine saw the process gone on its own.</summary>
-public sealed record DebuggeeExit(int? ExitCode, bool ReportedByDebugger = true);
+/// only when the debugger reported it. <paramref name="Source"/> says how the end became known.</summary>
+public sealed record DebuggeeExit(int? ExitCode, ExitSource Source);
+
+/// <summary>How a debuggee's end became known to the engine.</summary>
+public enum ExitSource
+{
+    /// <summary>The debugger reported it (DAP 'exited' or 'terminated'), also when this server
+    /// asked for the end.</summary>
+    Debugger,
+    /// <summary>The debugger never reported it: the engine saw the process gone on its own (#50).
+    /// The only end that says the debugger failed to report something.</summary>
+    ProcessWatch,
+    /// <summary>This server ended the session (debug_stop, a restart, a failed start) and the
+    /// debugger had reported no end by then. Nobody failed to report anything.</summary>
+    SessionEnd,
+}
 
 /// <summary>A chunk of debuggee output as reported by the debugger. <paramref name="Category"/>
 /// is the DAP output category (typically stdout or stderr; console for the debugger's
