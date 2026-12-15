@@ -50,6 +50,15 @@ public sealed class SessionManager : IAsyncDisposable
         // Measured on Windows runners (#61): a launch abandoned on a first start of the program's
         // runtime succeeded when made again right after, because the first attempt had read that
         // runtime's files. Once, not more: a program that is not .NET fails every time.
+        // NOTE: the abandoned attempt's program normally ran none of its own code. The runtime waits at
+        // startup until the debugger's startup callback returns (dbgshim sets its continue-startup event
+        // after the callback), and once attached it stops at the CreateProcess event until netcoredbg
+        // continues it, which netcoredbg does only after its own setup (coreclr debug/ee/debugger.cpp:
+        // NotifyDebuggerOfStartup, StartupPhase2). In all 3 unplanned abandons measured in #61 the program
+        // had not loaded System.Private.CoreLib within the 5 s. The exception: if the attach inside the
+        // callback fails, netcoredbg ignores it, dbgshim still wakes the runtime and Main runs undebugged,
+        // and the launch still times out. Then a program with side effects has made them twice; the
+        // note says so.
         try
         {
             var info = await LaunchOnceAsync(req, ct);
@@ -67,7 +76,8 @@ public sealed class SessionManager : IAsyncDisposable
     public const string RelaunchedNote =
         "The first launch was abandoned at the debugger's startup limit (the program's runtime did not reach it in time, " +
         "as can happen on a runtime's first start on this machine); that attempt was ended and the program launched again " +
-        "in a new debugger. This session is the second launch.";
+        "in a new debugger. This session is the second launch. The first attempt's program had run none of its own code, " +
+        "unless the debugger had failed to attach to it, which it does not report.";
 
     // A failed launch has already started a debuggee (or may have): end it.
     Task<SessionInfo> LaunchOnceAsync(LaunchRequest req, CancellationToken ct) =>

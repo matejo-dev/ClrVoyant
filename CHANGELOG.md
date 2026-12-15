@@ -20,7 +20,9 @@ project version or the release workflow fails.
   abandoned attempt and the program it started, and launches once more in a new netcoredbg; the
   answer of `debug_launch` then has a `message` saying so. A file that is not a .NET program is
   abandoned both times, so its error now comes after about 10 s instead of 5, and says both
-  attempts were abandoned. `restart_debugging` does not launch again this way.
+  attempts were abandoned. `restart_debugging` does not launch again this way. The abandoned
+  attempt's program is held before it runs any of its own code, unless netcoredbg failed to attach
+  to it, which it does not report: then that copy may have started running before it was ended.
   ([#61](https://github.com/matejo-dev/ClrVoyant/issues/61))
 
 - **`debug_status` and `get_output` no longer pair a new state with old details.** The state
