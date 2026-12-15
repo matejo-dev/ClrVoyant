@@ -54,7 +54,8 @@ public sealed class Session : IAsyncDisposable
     // the details, so reporting the engine's state as is would, for a moment, pair a new state
     // with old details: Exited with no exit code and no message, or Stopped with the previous
     // stop (#66). The session reports a stop, an end or a lost debugger only once it has its
-    // details.
+    // details. Every resume goes through ResumeAndWaitAsync, which clears it; a resume added
+    // anywhere else must clear it too, or the session would read as stopped while it runs.
     SessionState? _applied;
 
     public string Id { get; }
