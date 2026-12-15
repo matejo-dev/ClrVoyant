@@ -48,6 +48,15 @@ public sealed class Session : IAsyncDisposable
     // The debugger never reported the end: the engine saw the process gone on its own.
     bool _exitUnreported;
     string? _faultMessage;
+    // The state the session last learned from an event (a stop, the end, a lost debugger), with
+    // its details recorded under the same lock; null while it follows the engine (starting,
+    // running, resuming). The engine publishes a state before it raises the event that carries
+    // the details, so reporting the engine's state as is would, for a moment, pair a new state
+    // with old details: Exited with no exit code and no message, or Stopped with the previous
+    // stop (#66). The session reports a stop, an end or a lost debugger only once it has its
+    // details. Every resume goes through ResumeAndWaitAsync, which clears it; a resume added
+    // anywhere else must clear it too, or the session would read as stopped while it runs.
+    SessionState? _applied;
 
     public string Id { get; }
     public IDebugEngine Engine { get; private set; }
@@ -127,7 +136,14 @@ public sealed class Session : IAsyncDisposable
         engine.Output -= OnOutput;
     }
 
-    public SessionState State => Engine.State;
+    /// <summary>The session's state as it reports it: a stop, an end or a lost debugger once the
+    /// session has recorded its details, and the engine's starting or running state otherwise.</summary>
+    public SessionState State { get { var engine = Engine.State; lock (_gate) return StateLocked(engine); } }
+
+    // A stop, an end or a lost debugger the engine has published but whose event has not reached
+    // the session yet still reads as running: the event follows at once.
+    SessionState StateLocked(SessionState engine) =>
+        _applied ?? (engine is SessionState.Starting or SessionState.Running ? engine : SessionState.Running);
     public int Pid => Engine.Pid;
     /// <summary>Exit code of the debuggee once it has exited and the debugger reported it.</summary>
     public int? ExitCode { get { lock (_gate) return _exitCode; } }
@@ -140,8 +156,12 @@ public sealed class Session : IAsyncDisposable
     /// resume, an earlier stop (and its id) would look current.</summary>
     public SessionInfo ToInfo()
     {
-        var state = State;
-        return new(Id, Pid, state, state == SessionState.Stopped ? LastStop : null, ExitCode, Message: Message);
+        var engine = Engine.State;
+        lock (_gate)
+        {
+            var state = StateLocked(engine);
+            return new(Id, Pid, state, state == SessionState.Stopped ? LastStop : null, _exitCode, Message: ExitMessageLocked());
+        }
     }
 
     /// <summary>The last <paramref name="maxChars"/> characters of the debuggee's captured output.</summary>
@@ -154,8 +174,13 @@ public sealed class Session : IAsyncDisposable
         // Read the flag first: output arriving in between can only make it more true.
         bool dropped = _output.Dropped;
         string text = _output.GetTail(maxChars);
-        return new SessionOutput(text, dropped || _output.Length > text.Length, State, ExitCode,
-            DateTimeOffset.UtcNow, lastTicks == 0 ? null : new DateTimeOffset(lastTicks, TimeSpan.Zero), Message);
+        var engine = Engine.State;
+        SessionState state;
+        int? exitCode;
+        string? message;
+        lock (_gate) { state = StateLocked(engine); exitCode = _exitCode; message = ExitMessageLocked(); }
+        return new SessionOutput(text, dropped || _output.Length > text.Length, state, exitCode,
+            DateTimeOffset.UtcNow, lastTicks == 0 ? null : new DateTimeOffset(lastTicks, TimeSpan.Zero), message);
     }
 
     void OnStopped(StopLocation loc)
@@ -167,6 +192,7 @@ public sealed class Session : IAsyncDisposable
             seq = StopId = NextStopId();
             loc = loc with { StopId = seq };
             LastStop = loc;
+            _applied = SessionState.Stopped;
             _handles = new();
             waiter = TakeWaiterLocked();
         }
@@ -189,7 +215,8 @@ public sealed class Session : IAsyncDisposable
         lock (_gate)
         {
             _exitCode = exit.ExitCode;
-            _exitUnreported = !exit.ReportedByDebugger;
+            _exitUnreported = exit.Source == ExitSource.ProcessWatch;
+            _applied = SessionState.Exited;
             message = ExitMessageLocked();
             seq = StopId;
             waiter = TakeWaiterLocked();
@@ -215,7 +242,7 @@ public sealed class Session : IAsyncDisposable
     {
         long seq;
         TaskCompletionSource<StopOutcome>? waiter;
-        lock (_gate) { _faultMessage = reason; seq = StopId; waiter = TakeWaiterLocked(); }
+        lock (_gate) { _faultMessage = reason; _applied = SessionState.Faulted; seq = StopId; waiter = TakeWaiterLocked(); }
         string lost = LostMessage(reason);
         Deliver(waiter, new StopOutcome(SessionState.Faulted, null, Message: lost),
             new SessionStop(Id, null, SessionState.Faulted, Message: lost), seq);
@@ -273,9 +300,12 @@ public sealed class Session : IAsyncDisposable
     {
         ct.ThrowIfCancellationRequested();
         var tcs = new TaskCompletionSource<StopOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var engine = Engine.State;
+        SessionState? stoppedAt;
+        long armedAt;
         lock (_gate)
         {
-            var state = State;
+            var state = StateLocked(engine);
             if (state == SessionState.Faulted) throw new InvalidOperationException(FaultedMessage());
             if (state == SessionState.Exited)
                 throw new InvalidOperationException(
@@ -284,10 +314,21 @@ public sealed class Session : IAsyncDisposable
                 throw new InvalidOperationException(
                     $"Session '{Id}' already has a continue/step in progress. Wait for it to return (or call pause) before resuming again.");
             _targetedWaiter = tcs;
+            // From here the target is resuming: the stop it was at is no longer current. Cleared
+            // before the command, so a stop that comes back at once is not erased after it.
+            stoppedAt = _applied;
+            armedAt = StopId;
+            _applied = null;
         }
 
         try { await sendCommand(); }
-        catch { DisarmWaiter(tcs); throw; }
+        catch
+        {
+            DisarmWaiter(tcs);
+            // The command was refused: the target is still where it was, unless an event came since.
+            lock (_gate) { if (_applied is null && StopId == armedAt) _applied = stoppedAt; }
+            throw;
+        }
 
         using var window = CancellationTokenSource.CreateLinkedTokenSource(ct);
         window.CancelAfter(timeout);
@@ -726,7 +767,7 @@ public sealed class Session : IAsyncDisposable
         // Invalidate any per-stop handles and abandon a pending waiter from the old run.
         lock (_gate)
         {
-            StopId = NextStopId(); LastStop = null; _handles = new(); _exitCode = null; _exitUnreported = false; _faultMessage = null;
+            StopId = NextStopId(); LastStop = null; _handles = new(); _exitCode = null; _exitUnreported = false; _faultMessage = null; _applied = null;
             TakeWaiterLocked()?.TrySetResult(new StopOutcome(SessionState.Exited, null));
         }
         _output.Clear();
@@ -744,6 +785,8 @@ public sealed class Session : IAsyncDisposable
             int newPid = newEngine.Pid;
             try { await newEngine.TerminateAsync(terminateDebuggee: true, CancellationToken.None); } catch { /* best effort */ }
             try { await newEngine.DisposeAsync(); } catch { /* best effort */ }
+            // No event reaches the session from an engine it stopped listening to: record the end.
+            lock (_gate) _applied = SessionState.Exited;
             RaiseDebuggeeEnded(newPid);
             if (ex is OperationCanceledException) throw;
             throw new InvalidOperationException(

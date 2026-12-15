@@ -18,8 +18,9 @@ public interface IDebugEngine : IAsyncDisposable
     event Action<StopLocation>? Stopped;
     /// <summary>Raised exactly once when the debuggee ends (it exited, or
     /// <see cref="TerminateAsync"/> ended it), with its exit code when the debugger
-    /// reported one. <see cref="DebuggeeExit.ReportedByDebugger"/> is false when the engine saw
-    /// the process gone on its own because the debugger never reported its end.</summary>
+    /// reported one. <see cref="DebuggeeExit.Source"/> says how the end became known: reported
+    /// by the debugger, seen only by the engine because the debugger never reported it, or caused
+    /// by <see cref="TerminateAsync"/> before the debugger reported an end.</summary>
     event Action<DebuggeeExit>? Exited;
     /// <summary>Raised at most once, after an <see cref="Exited"/> the debugger had not reported:
     /// the debugger reported the exit after all, with this exit code. Not a second end.</summary>

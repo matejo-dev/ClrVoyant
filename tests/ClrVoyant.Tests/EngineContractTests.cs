@@ -13,7 +13,9 @@ namespace ClrVoyant.Tests;
 /// <item>a resume is followed by a Stopped event, with the state following along;</item>
 /// <item>SetBreakpoints answers one result per request, in order (Session maps results by index);</item>
 /// <item>Exited is raised exactly once per engine, with the exit code when there is one,
-/// whether the debuggee ends by itself or TerminateAsync ends it (Session fans it out once).</item>
+/// whether the debuggee ends by itself or TerminateAsync ends it (Session fans it out once);</item>
+/// <item>an end TerminateAsync causes is never labelled as one the debugger failed to report
+/// (Session would tell the agent that netcoredbg did not report it).</item>
 /// </list>
 /// </summary>
 public abstract class EngineContractTests
@@ -83,14 +85,14 @@ public abstract class EngineContractTests
     public async Task Terminate_raises_Exited_exactly_once_and_leaves_the_engine_exited()
     {
         await using var engine = Create();
-        var exits = new List<int?>();
-        engine.Exited += e => { lock (exits) exits.Add(e.ExitCode); };
+        var exits = new List<DebuggeeExit>();
+        engine.Exited += e => { lock (exits) exits.Add(e); };
         await engine.LaunchAsync(RunningRequest).WaitAsync(Bound);
 
         await engine.TerminateAsync(true).WaitAsync(Bound);
         await engine.DisposeAsync(); // nothing can arrive after this
 
-        lock (exits) Assert.Single(exits);
+        lock (exits) Assert.NotEqual(ExitSource.ProcessWatch, Assert.Single(exits).Source);
         Assert.Equal(SessionState.Exited, engine.State);
     }
 }

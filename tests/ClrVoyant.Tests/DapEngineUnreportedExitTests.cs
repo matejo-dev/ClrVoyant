@@ -86,7 +86,7 @@ public class DapEngineUnreportedExitTests : IDisposable
 
         var exit = Assert.Single(exits);
         Assert.Null(exit.ExitCode);
-        Assert.False(exit.ReportedByDebugger);
+        Assert.Equal(ExitSource.ProcessWatch, exit.Source);
         Assert.Equal(SessionState.Exited, _engine.State);
     }
 
@@ -105,7 +105,7 @@ public class DapEngineUnreportedExitTests : IDisposable
         var exit = await first.Task.WaitAsync(GuardBound);
 
         Assert.Null(exit.ExitCode);
-        Assert.False(exit.ReportedByDebugger);
+        Assert.Equal(ExitSource.ProcessWatch, exit.Source);
         Assert.Equal(SessionState.Exited, _engine.State);
     }
 
@@ -129,7 +129,7 @@ public class DapEngineUnreportedExitTests : IDisposable
         await lateSeen.Task.WaitAsync(FakeAdapter.Bound);
         await Task.Delay(300);
 
-        Assert.False(Assert.Single(exits).ReportedByDebugger);
+        Assert.Equal(ExitSource.ProcessWatch, Assert.Single(exits).Source);
         Assert.Equal([3], late);
     }
 
@@ -150,7 +150,7 @@ public class DapEngineUnreportedExitTests : IDisposable
 
         var exit = Assert.Single(exits);
         Assert.Equal(7, exit.ExitCode);
-        Assert.True(exit.ReportedByDebugger);
+        Assert.Equal(ExitSource.Debugger, exit.Source);
         Assert.Empty(late);
     }
 
@@ -166,7 +166,9 @@ public class DapEngineUnreportedExitTests : IDisposable
         debuggee.Kill();
         await Task.Delay(3500);
 
-        Assert.True(Assert.Single(exits).ReportedByDebugger); // the end TerminateAsync reported, nothing after it
+        // The end TerminateAsync reported (the adapter sent none), nothing after it; and it is not
+        // labelled as one the debugger reported, nor as one it failed to report (#66).
+        Assert.Equal(ExitSource.SessionEnd, Assert.Single(exits).Source);
     }
 
     // On Linux a process whose parent has not reaped it stays in /proc as a zombie, still "alive"
@@ -189,7 +191,7 @@ public class DapEngineUnreportedExitTests : IDisposable
 
         var exit = await first.Task.WaitAsync(GuardBound);
 
-        Assert.False(exit.ReportedByDebugger);
+        Assert.Equal(ExitSource.ProcessWatch, exit.Source);
         Assert.Contains(") Z ", File.ReadAllText($"/proc/{child}/stat")); // still there, as a zombie
     }
 }

@@ -83,10 +83,10 @@ public sealed class FakeDebugEngine : IDebugEngine
     public void RaiseStopped(StopLocation loc) { State = SessionState.Stopped; Stopped?.Invoke(loc); }
     public void RaiseOutput(string category, string text) => Output?.Invoke(new DebugOutput(category, text));
     /// <summary>The debuggee ends. Raised once per engine, like the real one.</summary>
-    public void RaiseExited(int? code, bool reportedByDebugger = true)
+    public void RaiseExited(int? code, ExitSource source = ExitSource.Debugger)
     {
         State = SessionState.Exited;
-        if (Interlocked.Exchange(ref _exitRaised, 1) == 0) Exited?.Invoke(new DebuggeeExit(code, reportedByDebugger));
+        if (Interlocked.Exchange(ref _exitRaised, 1) == 0) Exited?.Invoke(new DebuggeeExit(code, source));
     }
     /// <summary>The debugger reports, late, the exit code of an end it had not reported.</summary>
     public void RaiseLateExitCode(int code) => LateExitCode?.Invoke(code);
@@ -114,7 +114,7 @@ public sealed class FakeDebugEngine : IDebugEngine
     {
         TerminateCalls++;
         LastTerminateDebuggee = terminateDebuggee;
-        RaiseExited(null);
+        RaiseExited(null, ExitSource.SessionEnd);
         return TerminateFailure is null ? Task.CompletedTask : Task.FromException(TerminateFailure);
     }
 
