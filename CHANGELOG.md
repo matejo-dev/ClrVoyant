@@ -34,6 +34,15 @@ project version or the release workflow fails.
   Task, as `get_async_graph` already reported it as `completed`.
   ([#23](https://github.com/matejo-dev/ClrVoyant/issues/23))
 
+- **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
+  object's properties, netcoredbg calls their getters in the debuggee, and a getter can
+  change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
+  set `get_variables` against `evaluate` as if it ran nothing, and both tools were marked
+  read-only. The guidance and descriptions now say what runs, and both tools are marked
+  not read-only, non-destructive, non-idempotent: a client that asks before running tools
+  that are not read-only now asks for these two as well. netcoredbg 3.2.0 has no option to
+  list children without calling getters. ([#20](https://github.com/matejo-dev/ClrVoyant/issues/20))
+
 ### Added
 
 - **Tell a busy process from an idle one.** `debug_status` reports the processor time the
@@ -84,15 +93,6 @@ project version or the release workflow fails.
   target has not loaded yet). A syntax kind the evaluator lacks is named with what it does accept,
   and the tool description, the playbook and `docs/tools.md` say which subset of C# it evaluates
   (GitHub issue #28).
-
-- **`get_variables` and `get_exception_info` no longer claim to run no code.** To show an
-  object's properties, netcoredbg calls their getters in the debuggee, and a getter can
-  change state (expanding a `SemaphoreSlim` creates its wait handle). The guidance used to
-  set `get_variables` against `evaluate` as if it ran nothing, and both tools were marked
-  read-only. The guidance and descriptions now say what runs, and both tools are marked
-  not read-only, non-destructive, non-idempotent: a client that asks before running tools
-  that are not read-only now asks for these two as well. netcoredbg 3.2.0 has no option to
-  list children without calling getters. ([#20](https://github.com/matejo-dev/ClrVoyant/issues/20))
 
 - **A GitHub Release is created only once its version is installable from NuGet.org.**
   The release workflow used to create it seconds after the push, while NuGet.org was
