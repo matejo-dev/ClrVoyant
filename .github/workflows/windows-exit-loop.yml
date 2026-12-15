@@ -14,7 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-    name: suite x4 (shard ${{ matrix.shard }})
+    name: suite x8 (shard ${{ matrix.shard }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,7 +38,7 @@ jobs:
           CLRVOYANT_PACKAGING_TESTS: '1'
           CLRVOYANT_REQUIRE_TARGET_RUNTIMES: '1'
         run: |
-          foreach ($i in 1..4) {
+          foreach ($i in 1..8) {
             New-Item -ItemType Directory -Force "loop/iter$i" | Out-Null
             dotnet test tests/ClrVoyant.Tests/ClrVoyant.Tests.csproj -c Release `
               --logger "trx;LogFileName=test-results.trx" --results-directory "loop/iter$i/results" `
