@@ -187,7 +187,7 @@ public sealed class DapEngine : IDebugEngine
     public const string StartupTimeoutMessage = "netcoredbg started the program, but no .NET runtime in it reached the debugger within 5 s";
 
     /// <exception cref="FileNotFoundException">The program does not exist; nothing was started.</exception>
-    /// <exception cref="InvalidOperationException">netcoredbg abandoned the launch after its 5 s
+    /// <exception cref="LaunchAbandonedException">netcoredbg abandoned the launch after its 5 s
     /// startup wait (<see cref="StartupTimeoutMessage"/>).</exception>
     public async Task LaunchAsync(LaunchRequest request, CancellationToken ct = default)
     {
@@ -225,14 +225,16 @@ public sealed class DapEngine : IDebugEngine
         // the debugger, and answers a bare E_FAIL when that runs out. Measured: a file that is not a .NET
         // program fails that way after about 5 s. Seen on CI runners: launches of a runtime not yet
         // started on that machine (net8.0, net9.0) failing that way after 5 s, and passing on a rerun.
+        // Measured on windows-latest (#61): the 5 s also cover netcoredbg starting its own copy of the
+        // program's runtime (ManagedCallback::CreateProcess -> Interop::Init) before it reports the
+        // process attached, and a first start of a runtime reads its files from disk page by page.
         try { await _client.RequestAsync("configurationDone", null, ct); }
         catch (DapException ex) when (ex.AdapterMessage?.EndsWith("0x80004005", StringComparison.Ordinal) == true)
         {
-            throw new InvalidOperationException(
+            throw new LaunchAbandonedException(
                 $"{StartupTimeoutMessage}, netcoredbg's fixed limit, so it abandoned the launch ({ex.AdapterMessage}). " +
                 $"Either '{program}' is not a .NET program the debugger can run (a .dll built for .NET 8, 9 or 10), " +
-                "or its runtime started too slowly: a runtime's first start on a slow or busy machine can take longer. " +
-                "Check the path; if it is right, call debug_launch again.", ex);
+                "or its runtime started too slowly: a runtime's first start on a machine with a slow or busy disk can take longer.", ex);
         }
         await ObserveStartAsync(launch, ct);
         await WaitProcessAsync(ct);

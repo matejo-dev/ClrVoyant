@@ -39,8 +39,8 @@ public sealed record LaunchRequest(
 /// has used so far (user plus kernel, this process only, not its children), absent when it
 /// cannot be read or the process has ended, and the server's UTC time of that read. Two reads
 /// tell a process that is working (the CPU time grows) from one that waits.
-/// <paramref name="Message"/> is set only when something about the state needs explaining (an
-/// exit the debugger did not report).</summary>
+/// <paramref name="Message"/> is set only when something needs explaining: an exit the debugger did
+/// not report, or, in debug_launch's answer, a launch that had to be made twice.</summary>
 public sealed record SessionInfo(
     string SessionId,
     int Pid,

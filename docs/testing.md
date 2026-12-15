@@ -97,7 +97,8 @@ inspection tests.
 - **Native frames** (`NativeFrameCallstackTests`, Windows only): breaks in a WinForms
   `OnLoad` reached from the native window procedure and asserts the stop has file/line
   and `get_callstack` spans the native transition (a regression test for GitHub issue
-  #1). Skipped on Linux.
+  #1). The target runs on .NET 10, whose WinForms puts the managed-but-not-IL frame on
+  that stack; with netcoredbg 3.1.3 the test fails there. Skipped on Linux.
 
 ## 4. Packaging tests (`Category=Packaging`, opt-in)
 

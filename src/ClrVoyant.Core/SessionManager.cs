@@ -36,12 +36,42 @@ public sealed class SessionManager : IAsyncDisposable
     /// caches in other layers hook this to drop their entry for the pid.</summary>
     public event Action<int>? DebuggeeEnded;
 
-    public Task<SessionInfo> LaunchAsync(LaunchRequest req, CancellationToken ct = default)
+    /// <summary>Launch a program in a new session. When the debugger abandons the launch at its
+    /// startup limit (<see cref="LaunchAbandonedException"/>), the failed session is ended, which ends
+    /// what it started, and the launch is made once more in a new session and a new debugger; the
+    /// answer's <see cref="SessionInfo.Message"/> says so. A second abandon is reported with both.</summary>
+    public async Task<SessionInfo> LaunchAsync(LaunchRequest req, CancellationToken ct = default)
     {
         ValidateEnv(req.Env);
-        // A failed launch has already started a debuggee (or may have): end it.
-        return StartAsync(s => s.LaunchInfo = req, s => s.Engine.LaunchAsync(req, ct), terminateOnFailure: true);
+        LaunchAbandonedException first;
+        try { return await LaunchOnceAsync(req, ct); }
+        catch (LaunchAbandonedException ex) { first = ex; }
+
+        // Measured on Windows runners (#61): a launch abandoned on a first start of the program's
+        // runtime succeeded when made again right after, because the first attempt had read that
+        // runtime's files. Once, not more: a program that is not .NET fails every time.
+        try
+        {
+            var info = await LaunchOnceAsync(req, ct);
+            return info with { Message = RelaunchedNote };
+        }
+        catch (LaunchAbandonedException again)
+        {
+            throw new LaunchAbandonedException(
+                $"{again.Message} The launch was made twice, each time in a new debugger, and both were abandoned; " +
+                "each attempt was ended, with what it had started. Check the path.", new AggregateException(first, again));
+        }
     }
+
+    /// <summary>The <see cref="SessionInfo.Message"/> of a launch made twice.</summary>
+    public const string RelaunchedNote =
+        "The first launch was abandoned at the debugger's startup limit (the program's runtime did not reach it in time, " +
+        "as can happen on a runtime's first start on this machine); that attempt was ended and the program launched again " +
+        "in a new debugger. This session is the second launch.";
+
+    // A failed launch has already started a debuggee (or may have): end it.
+    Task<SessionInfo> LaunchOnceAsync(LaunchRequest req, CancellationToken ct) =>
+        StartAsync(s => s.LaunchInfo = req, s => s.Engine.LaunchAsync(req, ct), terminateOnFailure: true);
 
     /// <summary>Restart a launched session in place (same id, same breakpoints).
     /// Manufactures a fresh engine for it. Attached sessions cannot be restarted.</summary>

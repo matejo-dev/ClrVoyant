@@ -449,16 +449,17 @@ public class DapEngineTests : IDisposable
     }
 
     [Fact]
-    public async Task A_launch_netcoredbg_abandoned_after_its_startup_wait_says_both_causes_and_what_to_do()
+    public async Task A_launch_netcoredbg_abandoned_after_its_startup_wait_is_typed_and_says_both_causes()
     {
         ScriptHandshake(configurationDoneRefusal: "Failed command 'configurationDone' : 0x80004005");
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
+        // Typed, so the session manager can make the launch once more (#61).
+        var ex = await Assert.ThrowsAsync<LaunchAbandonedException>(() => _engine.LaunchAsync(new LaunchRequest(_program)).WaitAsync(Bound));
 
         Assert.StartsWith(DapEngine.StartupTimeoutMessage, ex.Message);
         Assert.Contains($"Either '{_program}' is not a .NET program", ex.Message);
         Assert.Contains("started too slowly", ex.Message);
-        Assert.Contains("call debug_launch again", ex.Message);
+        Assert.DoesNotContain("debug_launch again", ex.Message); // the manager already did
         Assert.Equal("Failed command 'configurationDone' : 0x80004005", Assert.IsType<DapException>(ex.InnerException).AdapterMessage);
     }
 

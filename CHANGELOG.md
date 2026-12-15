@@ -12,6 +12,17 @@ project version or the release workflow fails.
 
 ### Fixed
 
+- **A launch netcoredbg abandons at its 5 s startup limit is made once more.** netcoredbg gives
+  a program's runtime a fixed 5 s to reach it, and those 5 s also cover netcoredbg starting its
+  own copy of that runtime. On a machine with a slow or busy disk, the first start of a runtime
+  can take longer: on Windows CI runners, first starts took up to 4.5 s in passing runs, and 3 in
+  about 85 test jobs went over. A launch made right after succeeded. The server now ends the
+  abandoned attempt and the program it started, and launches once more in a new netcoredbg; the
+  answer of `debug_launch` then has a `message` saying so. A file that is not a .NET program is
+  abandoned both times, so its error now comes after about 10 s instead of 5, and says both
+  attempts were abandoned. `restart_debugging` does not launch again this way.
+  ([#61](https://github.com/matejo-dev/ClrVoyant/issues/61))
+
 - **`debug_status` and `get_output` no longer pair a new state with old details.** The state
   came straight from the debugger engine, the details from what the session had recorded, and
   the engine publishes a state just before the session records its details. A read in that

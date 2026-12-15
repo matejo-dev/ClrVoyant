@@ -10,8 +10,8 @@ namespace ClrVoyant.Tests.Integration;
 /// from inside the framework's <c>ShowWindow</c> P/Invoke. On newer desktop runtimes
 /// that P/Invoke frame is managed but not IL, and netcoredbg before 3.2.0 aborted the
 /// whole stack walk on it: <c>get_callstack</c> failed (0x80004002) and the stop lost
-/// its file/line. The target rolls forward to the newest installed desktop runtime,
-/// where that frame appears.
+/// its file/line. The target runs on .NET 10, where that frame appears: with netcoredbg
+/// 3.1.3 this test fails there.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class NativeFrameCallstackTests

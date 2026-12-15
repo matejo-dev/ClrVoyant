@@ -77,15 +77,18 @@ public class LaunchedProgramEndsTests
 
     // netcoredbg gives a program's runtime a fixed 5 s to reach it, then abandons the launch without
     // ending the program, and waits for a disconnect (measured with the pinned builds: 3.2.0-1092
-    // on Windows, 3.1.3-1062 on Linux).
-    // The program is held before its runtime starts, as on a slow cold start:
+    // on Windows, 3.1.3-1062 on Linux). The session's end then ends that program, and the launch is
+    // made once more in a new netcoredbg (#61).
+    // Only the first attempt's program is held before its runtime starts, as on a slow cold start:
     // - Linux: the dotnet host is told to write its trace to a FIFO nobody reads, and blocks opening
     //   it before it loads the runtime (measured: still blocked after 6 s, libcoreclr not loaded).
-    // - Windows: the program is suspended as soon as it is seen. It is found by polling, so now and
-    //   then its runtime gets there first and the launch succeeds: that attempt did not create the
-    //   case, and is made again.
+    //   The env is the same for both attempts, so once the first program has ended the FIFO is read,
+    //   and the second program goes through.
+    // - Windows: the first program is suspended as soon as it is seen. It is found by polling, so now
+    //   and then its runtime gets there first and the first launch succeeds: that attempt did not
+    //   create the case, and is made again.
     [Fact]
-    public async Task A_launch_netcoredbg_abandons_leaves_no_copy_of_the_program_running()
+    public async Task A_launch_netcoredbg_abandons_ends_its_program_and_is_made_once_more_in_a_new_netcoredbg()
     {
         const int Attempts = 3;
         for (int attempt = 1; attempt <= Attempts; attempt++)
@@ -103,11 +106,13 @@ public class LaunchedProgramEndsTests
             }
             var mgr = NewManager();
             Process? engine = null, program = null;
+            FifoDrain? drain = null;
             try
             {
                 var launch = LifecycleTools.DebugLaunch(mgr, TestPaths.SampleAppDll, env: env);
-                // Only this launch's processes are touched: the netcoredbg this test process started,
-                // then that netcoredbg's child. Any other dotnet on the machine is left alone.
+                // Only this launch's processes are touched: the netcoredbg this test process started
+                // first, then that netcoredbg's child. Any other dotnet on the machine is left alone,
+                // and so is the relaunch, which runs in a new netcoredbg.
                 var sw = Stopwatch.StartNew();
                 while (program is null && !launch.IsCompleted && sw.ElapsedMilliseconds < 10_000)
                 {
@@ -117,25 +122,61 @@ public class LaunchedProgramEndsTests
                 }
                 if (program is null) continue; // the launch ended before its program was seen
                 if (OperatingSystem.IsWindows()) Suspend(program);
+                else drain = new FifoDrain(fifo!, after: program);
 
-                InvalidOperationException ex;
-                try { await launch; continue; } // held too late: its runtime had reached the debugger
-                catch (InvalidOperationException e) { ex = e; }
-                Assert.StartsWith(DapEngine.StartupTimeoutMessage, ex.Message);
-                Assert.Empty(mgr.List());
+                var info = await launch;
+                if (info.Message is null) continue; // held too late: its runtime had reached the debugger
 
-                // Still held (if it survived), it cannot end by itself: only the session's end can end it.
+                Assert.Equal(SessionManager.RelaunchedNote, info.Message);
+                Assert.Equal(info.SessionId, Assert.Single(mgr.List()).SessionId);
+                Assert.NotEqual(program.Id, info.Pid);
+                Assert.Equal(SessionState.Running, info.State);
+                // Still held (if it survived), it cannot end by itself: only the first session's end can end it.
                 Assert.True(ServerKilledTests.Ends(program, out string seen), $"the program of the abandoned launch is still running ({seen})");
                 return;
             }
             finally
             {
                 await CleanupAsync(mgr, program);
+                drain?.Dispose();
                 engine?.Dispose();
                 if (fifo is not null) File.Delete(fifo);
             }
         }
         Assert.Fail($"in {Attempts} attempts netcoredbg never abandoned the launch: the program was not held before its runtime reached the debugger, so the case this test checks was never created");
+    }
+
+    /// <summary>Reads a FIFO, once <c>after</c> has ended, until disposed: the program that comes next
+    /// can then open it and write its trace without blocking. Opened read-write, which on Linux does
+    /// not wait for a writer; disposing writes one byte to wake a read in progress.</summary>
+    sealed class FifoDrain : IDisposable
+    {
+        readonly string _path;
+        readonly Task _reading;
+        volatile bool _stop, _opened;
+
+        public FifoDrain(string path, Process after)
+        {
+            _path = path;
+            _reading = Task.Factory.StartNew(() =>
+            {
+                while (!_stop && !ServerKilledTests.HasEnded(after, out _)) Thread.Sleep(10); // earlier would let `after` go on
+                if (_stop) return;
+                using var fifo = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, bufferSize: 0);
+                _opened = true;
+                var buffer = new byte[64 * 1024];
+                while (!_stop) _ = fifo.Read(buffer); // what was read is dropped; never 0: this handle is a writer too
+            }, TaskCreationOptions.LongRunning);
+        }
+
+        public void Dispose()
+        {
+            _stop = true;
+            if (_opened && !_reading.IsCompleted)
+                using (var wake = new FileStream(_path, FileMode.Open, FileAccess.Write, FileShare.ReadWrite, bufferSize: 0))
+                    wake.WriteByte(0);
+            _reading.Wait(TimeSpan.FromSeconds(10));
+        }
     }
 
     [Fact]
