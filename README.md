@@ -17,6 +17,16 @@ point your agent at it, then ask in natural language:
 The agent decides *where* to break and *what* to inspect (it reads your source with its
 own tools); ClrVoyant gives it the debugger primitives.
 
+**When does an agent need a debugger?** The article
+[If AI can read your code, why give it a debugger?](https://matejo-dev.github.io/if-ai-can-read-your-code-why-give-it-a-debugger/)
+measures it. On three hung programs, agents found the cause from the source alone, and
+more cheaply. On a fourth, built so that the evidence existed only in the running
+process, all 15 runs with runtime evidence (ClrVoyant or a memory dump) diagnosed it
+exactly, and none of the 6 runs that only read the code did. The prompts, every run's
+diagnosis and one full transcript are published with it.
+
+ClrVoyant has a Python sibling, [PyVoyant](https://github.com/matejo-dev/PyVoyant).
+
 > Links in this file are absolute because it is also the package readme on nuget.org,
 > where repository-relative links do not resolve.
 
