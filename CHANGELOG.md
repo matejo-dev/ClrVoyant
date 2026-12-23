@@ -10,8 +10,26 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`set_breakpoint` and `set_function_breakpoint` no longer take `hitCondition`, nor
+  `set_breakpoint` `logMessage`.** They never worked: netcoredbg (3.1.3 and 3.2.0) ignores
+  both without an error, so a "logpoint" logged nothing and stopped the program at every hit.
+  `condition` works and stays. A client that still sends the removed arguments gets a plain
+  breakpoint, as before: the server ignores arguments a tool does not have.
+
 ### Fixed
 
+- **`restart_debugging` keeps the exception filters.** The new debugger was given the
+  breakpoints but not the filters set with `set_exception_breakpoints`, so a rerun went past the
+  exception it was restarted to stop on.
+- **With one session left, it is the active one.** After ending the active one of three
+  sessions and then another by its id, calls without `sessionId` still failed asking which one.
+- **`list_methods` leaves out the methods of compiler-generated types** (`MoveNext` of async
+  state machines, closures), as its description said.
+- Tool descriptions and `docs/tools.md` corrected where they did not match the behaviour: which
+  session is active, `verified` in the breakpoint lists, exceptions nobody handles with an empty filter
+  list, breakpoints in startup code, conditions running code in the target.
 - **The pod recipe in `deploy/` works.** As shipped, `debug_attach` failed from the sidecar: the
   two containers did not share `/tmp`, where the .NET runtime creates the debugger's pipes. With
   that alone breakpoints still never bound, and a .NET 8 app could not be attached, because the

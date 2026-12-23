@@ -17,27 +17,24 @@ public static class BreakpointTools
         [Description("Absolute path to the source file.")] string file,
         [Description("1-based line number. Required unless 'content' is given, in which case it is an optional disambiguation hint (0 = none).")] int line = 0,
         [Description("Source text of the target line to match (robust to line shifts). When set, the actual line is resolved by matching this text.")] string? content = null,
-        [Description("Optional condition expression; breaks only when true.")] string? condition = null,
-        [Description("Optional hit condition, e.g. '>=3'.")] string? hitCondition = null,
-        [Description("Optional log message (logpoint); logs instead of breaking.")] string? logMessage = null,
+        [Description("Optional condition expression; breaks only when true. The debugger evaluates it in the target on every hit, so it runs code there.")] string? condition = null,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
         CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).AddSourceBreakpointAsync(
-            file, new BreakpointRequest(line, condition, hitCondition, logMessage), content, cancellationToken);
+            file, new BreakpointRequest(line, condition), content, cancellationToken);
 
     [McpServerTool(Name = "set_function_breakpoint", Title = "Set a breakpoint on a method by name", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("Set a breakpoint on a METHOD by name — no source file or line needed. Binds straight from the PDB, so it's the way to break in code you don't have the .cs for (a deployed build with PDBs + DLLs). Match by 'Method', 'Type.Method', or 'Namespace.Type.Method'; qualify it when the name is ambiguous. Returns its id, verified state, and the resolved file/line when symbols map one.")]
+    [Description("Set a breakpoint on a METHOD by name — no source file or line needed. Binds straight from the PDB, so it's the way to break in code you don't have the .cs for (a deployed build with PDBs + DLLs). Match by 'Method', 'Type.Method', or 'Namespace.Type.Method'; qualify it when the name is ambiguous. Returns its id, verified state, and file/line when the debugger reports them (the stop itself has them).")]
     public static Task<FunctionBreakpoint> SetFunctionBreakpoint(
         SessionManager sessions,
         [Description("Method to break on: 'Method', 'Type.Method', or 'Namespace.Type.Method'.")] string functionName,
-        [Description("Optional condition expression; breaks only when true.")] string? condition = null,
-        [Description("Optional hit condition, e.g. '>=3'.")] string? hitCondition = null,
+        [Description("Optional condition expression; breaks only when true. The debugger evaluates it in the target on every hit, so it runs code there.")] string? condition = null,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
         CancellationToken cancellationToken = default)
-        => sessions.Resolve(sessionId).AddFunctionBreakpointAsync(new FunctionBreakpointRequest(functionName, condition, hitCondition), cancellationToken);
+        => sessions.Resolve(sessionId).AddFunctionBreakpointAsync(new FunctionBreakpointRequest(functionName, condition), cancellationToken);
 
     [McpServerTool(Name = "list_function_breakpoints", Title = "List function breakpoints", ReadOnly = true, OpenWorld = false)]
-    [Description("List all function (method-name) breakpoints in the session with their verified state and resolved file/line.")]
+    [Description("List all function (method-name) breakpoints in the session, with file/line when the debugger reported them. verified is the state when the breakpoints were last sent to the debugger: one that was false then may have been bound since.")]
     public static Task<IReadOnlyList<FunctionBreakpoint>> ListFunctionBreakpoints(
         SessionManager sessions, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).ListFunctionBreakpointsAsync(cancellationToken);
@@ -46,13 +43,13 @@ public static class BreakpointTools
     [Description("Remove a breakpoint by its id. Returns true if it existed.")]
     public static Task<bool> RemoveBreakpoint(
         SessionManager sessions,
-        [Description("Breakpoint id returned by set_breakpoint.")] int bpId,
+        [Description("Breakpoint id returned by set_breakpoint or set_function_breakpoint.")] int bpId,
         [Description("Session id; omit for the active session.")] string? sessionId = null,
         CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).RemoveBreakpointAsync(bpId, cancellationToken);
 
     [McpServerTool(Name = "list_breakpoints", Title = "List source breakpoints", ReadOnly = true, OpenWorld = false)]
-    [Description("List all breakpoints in the session with their verified state and line.")]
+    [Description("List the source breakpoints in the session with their line (function breakpoints: list_function_breakpoints). verified is the state when that file's breakpoints were last sent to the debugger: one that was false then may have been bound since.")]
     public static Task<IReadOnlyList<Breakpoint>> ListBreakpoints(
         SessionManager sessions, [Description("Session id; omit for the active session.")] string? sessionId = null, CancellationToken cancellationToken = default)
         => sessions.Resolve(sessionId).ListBreakpointsAsync(cancellationToken);
@@ -67,7 +64,7 @@ public static class BreakpointTools
     }
 
     [McpServerTool(Name = "set_exception_breakpoints", Title = "Choose which exceptions break", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false)]
-    [Description("Configure which exceptions break into the debugger. Common filters: 'all', 'user-unhandled'. Pass an empty list to disable.")]
+    [Description("Configure which exceptions break into the debugger. Common filters: 'all', 'user-unhandled'. An empty list removes the filters; an exception nobody handles still stops the target. Kept across restart_debugging.")]
     public static async Task<string> SetExceptionBreakpoints(
         SessionManager sessions,
         [Description("Exception filter ids, e.g. ['user-unhandled'].")] string[] filters,
@@ -79,7 +76,7 @@ public static class BreakpointTools
     }
 
     [McpServerTool(Name = "list_methods", Title = "List methods of an assembly", ReadOnly = true, OpenWorld = false)]
-    [Description("Discover methods in a built assembly by reading its metadata statically — no running process or source needed. Use it for the no-source case: point at a deployed .dll, filter by type/method name, then pass a returned FullName ('Namespace.Type.Method') straight to set_function_breakpoint. Compiler-generated members are omitted. Returns a page { items, total, truncated, nextOffset }: at most 'max' methods; when truncated, repeat with offset=nextOffset, or narrow with the filters.")]
+    [Description("Discover methods in a built assembly by reading its metadata statically — no running process or source needed. Use it for the no-source case: point at a deployed .dll, filter by type/method name, then pass a returned FullName ('Namespace.Type.Method') straight to set_function_breakpoint. Compiler-generated types and members are omitted. Returns a page { items, total, truncated, nextOffset }: at most 'max' methods; when truncated, repeat with offset=nextOffset, or narrow with the filters.")]
     public static Page<MethodSymbol> ListMethods(
         [Description("Full path to the assembly (.dll) to scan.")] string assemblyPath,
         [Description("Optional case-insensitive substring to filter the declaring type name.")] string? typeFilter = null,
