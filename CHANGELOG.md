@@ -10,6 +10,12 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Changed
+
+- The install scripts register VS Code in Copilot's user file (`~/.copilot/mcp-config.json`,
+  key `mcpServers`) instead of this repository's `.vscode/mcp.json`, whose format VS Code has
+  deprecated. They also know `devin`, where Windsurf's documentation now leads.
+
 ## [0.5.0] - 2026-12-15
 
 ### Breaking

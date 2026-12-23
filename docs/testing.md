@@ -85,7 +85,7 @@ inspection tests.
 - **Control and lifecycle:** function breakpoint binding with no source line, a rejected
   attach surfacing netcoredbg's real error, `env` reaching the debuggee and surviving a
   restart, exit code and captured output, `debug_stop` killing a launched process but
-  only detaching an attached one (and `terminate` overriding it), several concurrent
+  only detaching an attached one (unless `terminate: true`), several concurrent
   sessions, child auto-attach with `ParentApp` ending with the launched tree, the server
   being killed leaving no orphan processes (`ServerKilledTests`), eviction of heap
   snapshots when a process ends. `debug_test` is covered by the unit tests of
@@ -138,6 +138,9 @@ and `windows-latest`:
   the oldest supported bases: the runtime image named in `deploy/Dockerfile` and Ubuntu
   22.04.
 
+A separate job, `sidecar image`, builds `deploy/Dockerfile` on `ubuntu-latest` and checks that
+the bundled engine starts inside it and that the server answers over HTTP only with the token.
+
 [`codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL for C#, and Dependabot
 updates the workflow actions, NuGet packages and the Docker base images
 ([`dependabot.yml`](../.github/dependabot.yml)). The release workflow runs the suite once
@@ -152,10 +155,17 @@ excluded, as are `Program.cs` (the entry shim) and code carrying
 `GeneratedCodeAttribute`, `ExcludeFromCodeCoverageAttribute` or
 `CompilerGeneratedAttribute`; auto-properties are skipped. Nothing else is excluded.
 
-A dated measurement, not a guarantee: on **2026-11-25**, on Windows, the suite had
-437 tests and 95.2 % line / 85.2 % branch coverage. The two coverage figures were read
-from the Cobertura reports of that day's local runs; the test count is as recorded by
-the maintainer's run. Coverage is a by-product: tests are written for behaviour (the
+A dated measurement, not a guarantee: the CI run of `main` on **2026-12-17**
+([50016076986](https://github.com/matejo-dev/ClrVoyant/actions/runs/50016076986)) had 611
+tests, and this coverage:
+
+| Leg | Line | Branch |
+|---|---|---|
+| Windows x64 | 93.5 % | 80.7 % |
+| Linux x64 | 94.3 % | 81.5 % |
+| Linux arm64 | 94.3 % | 81.6 % |
+
+Coverage is a by-product: tests are written for behaviour (the
 wait model, the breakpoint store, Task decoding, real-engine flows), and the number is
 reported, not targeted.
 

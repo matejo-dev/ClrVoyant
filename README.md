@@ -64,22 +64,26 @@ Cursor (`.cursor/mcp.json`) documents `type` for stdio servers:
 { "mcpServers": { "clrvoyant": { "type": "stdio", "command": "clrvoyant" } } }
 ```
 
-VS Code uses `.vscode/mcp.json` with the key `servers`:
+VS Code with Copilot reads `~/.copilot/mcp-config.json` (all your workspaces) or
+`.mcp.json` at the workspace root:
 
 ```json
-{ "servers": { "clrvoyant": { "type": "stdio", "command": "clrvoyant" } } }
+{ "mcpServers": { "clrvoyant": { "type": "stdio", "command": "clrvoyant", "tools": ["*"] } } }
 ```
 
-Where these formats come from, as read from each client's documentation on 2026-11-25:
-Claude Code (`claude mcp add ... -- <command>`, `.mcp.json` with `mcpServers`; an entry
-without `type` is stdio), VS Code (`.vscode/mcp.json`, top-level `servers`, `"type":
-"stdio"`; "MCP: Add Server" in the Command Palette), Cursor (`.cursor/mcp.json` or
-`~/.cursor/mcp.json`, `mcpServers`; `command` must be on `PATH` or a full path), Claude
-Desktop (Settings, Developer, Edit Config; `%APPDATA%\Claude\claude_desktop_config.json`
-on Windows, `~/Library/Application Support/Claude/claude_desktop_config.json` on macOS;
-restart the app). Not verified: Windsurf (the install script below can write its
-config), and whether a GUI client that does not inherit your shell's `PATH` finds
-`clrvoyant`.
+Its older `.vscode/mcp.json`, with the key `servers`, belongs to the "Local harness",
+which VS Code has deprecated and says it will remove in February 2027.
+
+Where these formats come from, as read from each client's documentation on 2026-12-23:
+Claude Code (`claude mcp add ... -- <command>`, `.mcp.json` with `mcpServers`), VS Code
+(the two files above; `$COPILOT_HOME` replaces `~/.copilot` when set), Cursor
+(`.cursor/mcp.json` or `~/.cursor/mcp.json`, `mcpServers`), Claude Desktop
+(`claude_desktop_config.json` in `%APPDATA%\Claude` on Windows,
+`~/Library/Application Support/Claude` on macOS, `~/.config/Claude` on Linux; restart the
+app), Devin, where Windsurf's documentation now leads (`mcp_config.json` in
+`~/.config/devin`, or `%APPDATA%\devin` on Windows; `mcpServers`). They were read, not
+tried in each client. Not verified: whether a GUI client that does not inherit your
+shell's `PATH` finds `clrvoyant`.
 
 **3. Check it is connected.** In Claude Code run `claude mcp list` (it should say
 `Connected`) or `/mcp` in a session. In other clients, look for `clrvoyant` and its
@@ -112,7 +116,7 @@ Install scripts that pack this repository, install the tool from the local packa
 write the client entry in one step (the existing config is backed up first):
 
 ```pwsh
-./scripts/install.ps1 -Client cursor     # claude-code | claude-desktop | cursor | windsurf | vscode
+./scripts/install.ps1 -Client cursor     # claude-code | claude-desktop | cursor | devin | windsurf | vscode
 ./scripts/install.ps1                     # default: just prints the snippet
 ```
 ```sh
@@ -152,7 +156,8 @@ for the rest.
 - **Debug without source**: with only a build's DLLs and PDBs, `list_methods` finds method
   names and `set_function_breakpoint("Namespace.Type.Method")` binds from the PDB.
 - **Debug inside a container or Kubernetes pod**: run it as an authenticated HTTP
-  sidecar next to the target (PDBs required); only the agent is remote.
+  sidecar next to the target; only the agent is remote. Breakpoints and locals need the
+  app's PDBs, as anywhere.
   ([remote debugging](https://github.com/matejo-dev/ClrVoyant/blob/main/docs/remote-debugging-pod.md))
 
 ## Requirements
@@ -177,7 +182,7 @@ for the rest.
 ## Configuration
 
 All environment variables the server reads. Set them in the client's server entry
-(`env`, or `claude mcp add --env NAME=value`) or in the container.
+(`env`, or `claude mcp add clrvoyant --env NAME=value -- clrvoyant`) or in the container.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -247,14 +252,15 @@ locals).
 ## Alternatives and how to choose
 
 Several MCP debuggers exist, with different trade-offs. This is a summary of what their
-own pages said on **2026-11-25**; "not documented" means the page did not mention it. The
+own pages said when read, between **2026-11-25** and **2026-12-23**; "not documented" means the page did not mention it. The
 details, sources and caveats are in
 [docs/comparison.md](https://github.com/matejo-dev/ClrVoyant/blob/main/docs/comparison.md).
 
 | If you want... | Consider | Notes |
 |---|---|---|
 | .NET debugging with the `Task` state of a live, stopped process, headless, in a pod | **ClrVoyant** (this) | .NET 8/9/10 targets only; needs the .NET 10 runtime. |
-| Other .NET MCP debuggers | netcoredbg-mcp, AspNetCoreDebuggerMcp, DebugMcpServer, DotnetDebugger.Mcp, debug-mcp, Csdbg.Mcp | Live debugging over DAP or ICorDebug. Of these, none documents a live Task listing; DebugMcpServer documents async state analysis on dump files. |
+| Other .NET MCP debuggers | netcoredbg-mcp, AspNetCoreDebuggerMcp, DebugMcpServer, DotnetDebugger.Mcp, debug-mcp, Csdbg.Mcp, DotNetDebuggerMcp | Live debugging over DAP or ICorDebug. Of these, none documents a live Task listing; DebugMcpServer documents async state analysis on dump files. |
+| Diagnosing a running .NET process without breakpoints (counters, traces, heap) | [dotnet-diagnostics-mcp](https://github.com/pedrosakuma/dotnet-diagnostics) | Documents a live heap walk that includes async state machines, and attaching to a pod. |
 | Many languages through one DAP server, .NET included | [debugmcp/mcp-debugger](https://github.com/debugmcp/mcp-debugger) | Task/heap view not documented. |
 | Debugging inside VS Code with a human watching | [microsoft/DebugMCP](https://github.com/microsoft/DebugMCP) | The extension needs VS Code; a standalone CLI that does not is also described. Task view not documented. |
 | Python / Node / Java / browser, no IDE | [bastiencb/claude-mcp-debugger](https://github.com/bastiencb/claude-mcp-debugger) | .NET not documented. |
@@ -278,8 +284,7 @@ gets them from ClrMD. The price is focus: .NET only, headless.
 - Child-process auto-attach (`set_auto_attach`) does not suspend children, so a child's
   very first instants may run before attach. Suspend-at-startup is not implemented.
 - `evaluate` runs code in the target: treat it as dangerous.
-- `pause` is best-effort: netcoredbg cannot always break into a freely running process,
-  and it needs a thread known from an earlier stop.
+- `pause` is best-effort: netcoredbg cannot always break into a freely running process.
 - **linux-arm64: a launched program can crash at startup under the debugger.** Sometimes,
   in its first second, the runtime crashes (SIGSEGV) on the program's finalizer thread, and
   the program is reported as exited with code 1. It is a bug in the .NET runtime: on arm64,

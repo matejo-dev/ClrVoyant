@@ -91,8 +91,8 @@ HTTP removes the implicit local boundary, so it is **authenticated and fails clo
    `tools/call <tool> -> ok | error | canceled`; a call that failed with an exception also
    carries its error message. Over HTTP every line ends with `remote=<address>`, and a
    request refused by the bearer check is logged as `auth -> denied remote=<address>`.
-   What the caller presented is never logged, and neither are tool arguments. Note that an
-   error message can contain paths or the tail of a build log (`debug_test`). On stdio the
+   The token the caller presented is never logged, and arguments are not logged as such, but an
+   error message can quote one (an expression, a path) or the tail of a build log (`debug_test`). On stdio the
    log goes to stderr (stdout is the JSON-RPC stream); on HTTP to the console sink. Ship
    those logs so debug sessions are attributable. Behind `kubectl port-forward` the
    remote address is the forwarder's, not the end user's.
@@ -125,7 +125,7 @@ HTTP removes the implicit local boundary, so it is **authenticated and fails clo
   signature (a `.signature.p7s` entry inside the `.nupkg`), so it is not byte-identical to
   the file the workflow produced and will not match `SHA256SUMS`. Verify the release
   asset, and install that file with
-  `dotnet tool install -g ClrVoyant --add-source <directory> --version <version>` if you
+  `dotnet tool install -g ClrVoyant --source <directory> --version <version>` if you
   need to be sure what you run. Only releases made by the current release workflow carry
   an attestation; older ones do not.
 - Dependencies are kept current by Dependabot; CodeQL scans the C# code; NuGet audit
