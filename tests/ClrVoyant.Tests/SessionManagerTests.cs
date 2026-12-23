@@ -75,6 +75,18 @@ public class SessionManagerTests
     }
 
     [Fact]
+    public async Task Restart_gives_the_exception_filters_to_the_new_engine()
+    {
+        var (mgr, created) = NewManager();
+        await mgr.LaunchAsync(new LaunchRequest("a.dll")); // s1, engine[0]
+        await mgr.Resolve("s1").SetExceptionBreakpointsAsync(["all"]);
+
+        await mgr.RestartAsync("s1");
+
+        Assert.Equal(["all"], created[1].ExceptionFilters);
+    }
+
+    [Fact]
     public async Task Restart_rejects_attached_session()
     {
         var (mgr, _) = NewManager();
