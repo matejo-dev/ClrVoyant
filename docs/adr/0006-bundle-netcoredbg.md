@@ -83,3 +83,10 @@ debug loop through the installed tool with `CLRVOYANT_NO_FETCH=1` to prove it.
   into a sibling `<version>.<guid>.tmp` directory and renames it into place. A normal
   failure deletes it; if the process is killed mid-fetch it stays, and nothing sweeps
   such directories. It is harmless to correctness (it is never trusted) but uses disk.
+
+## Update (2026-12-23)
+
+- The container image no longer uses the flat layout. It bundles both Linux engines under
+  `tools/netcoredbg/<rid>/`, as the tool package does.
+- "Self-contained" above means that the debug engine is included. The server itself still
+  needs the .NET 10 and ASP.NET Core runtimes on the machine.

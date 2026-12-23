@@ -22,7 +22,7 @@ tests are reported as skipped.
 ```sh
 dotnet build ClrVoyant.slnx
 
-# Fast tests: no debugger, no child processes.
+# Fast tests: no debugger, no debuggee.
 dotnet test tests/ClrVoyant.Tests --filter "Category!=Integration&Category!=Packaging"
 
 # Everything, including the tests that drive a real netcoredbg and ClrMD.

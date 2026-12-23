@@ -84,3 +84,11 @@ need glibc 2.38 and do not start on Debian 12 or Ubuntu 22.04, which is the Linu
 README states (glibc 2.34+, `GLIBCXX_3.4.30`), so Linux stays on 3.1.3-1062 until a release
 keeps that baseline. CI starts the Linux engine on the sidecar image's base and on Ubuntu
 22.04 to catch a bump that breaks it.
+
+## Update (2026-12-23)
+
+"With the same steps" above needs one exception. The arm64 leg runs its debuggees with
+`DOTNET_TieredCompilation=0`, because a runtime bug on that platform sometimes crashes a
+program that starts under a debugger
+([dotnet/runtime#139287](https://github.com/dotnet/runtime/issues/139287)). A green arm64 leg
+therefore does not cover the default setting; see [testing.md](../testing.md).

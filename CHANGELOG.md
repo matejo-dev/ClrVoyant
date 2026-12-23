@@ -18,6 +18,12 @@ project version or the release workflow fails.
   `condition` works and stays. A client that still sends the removed arguments gets a plain
   breakpoint, as before: the server ignores arguments a tool does not have.
 
+### Changed
+
+- The install scripts register VS Code in Copilot's user file (`~/.copilot/mcp-config.json`,
+  key `mcpServers`) instead of this repository's `.vscode/mcp.json`, whose format VS Code has
+  deprecated. They also know `devin`, where Windsurf's documentation now leads.
+
 ### Fixed
 
 - **`restart_debugging` keeps the exception filters.** The new debugger was given the

@@ -153,8 +153,7 @@ public class IntegrationControlTests
     [Fact]
     public async Task Pause_then_wait_for_any_reports_a_stop()
     {
-        // Realistic pause: a thread id must be known. We get one from an initial
-        // breakpoint stop, then let the app run freely and pause it.
+        // Stop at a breakpoint once, then let the app run freely and pause it.
         var mgr = await StartStoppedAsync();
         try
         {

@@ -106,7 +106,7 @@ public sealed partial class TaskInspector : IDisposable, IHeapReader
 
     // Open a ClrMD view of the (stopped) target. Windows: a PSS snapshot, a frozen
     // copy stable even if the process resumes. Linux: a passive, read-only attach
-    // that reads /proc/<pid>/mem without taking a second ptrace stop — the only
+    // that reads memory through process_vm_readv without taking a second ptrace stop — the only
     // mechanism that coexists with netcoredbg's ICorDebug hold (validated by the
     // Linux spike; CreateSnapshotAndAttach is Windows-only). The target is held
     // stopped by netcoredbg for the duration, so the live read is consistent.
