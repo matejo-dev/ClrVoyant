@@ -250,6 +250,10 @@ public sealed class DapEngine : IDebugEngine
         var attach = Observed(_client.RequestAsync("attach", new { request = "attach", type = "coreclr", processId = pid },
             ct, Timeout.InfiniteTimeSpan)); // bounded by ReadyTimeout, as for launch
         await WaitReadyOrThrowAsync(attach, ct);
+        // NOTE: netcoredbg's fixed 5 s startup limit applies here too, and an attach that runs out of it
+        // (a bare 0x80004005) can leave the target frozen. Measured on Linux with the debugger starved
+        // of CPU: still frozen after 40 s, and a second attach failed. Unlike a launch, it cannot simply
+        // be made again. Not fixed: what holds the target there is not known.
         await _client.RequestAsync("configurationDone", null, ct);
         await ObserveStartAsync(attach, ct);
         StartWatching();
