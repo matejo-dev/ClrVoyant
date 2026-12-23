@@ -84,8 +84,8 @@ HTTP removes the implicit local boundary, so it is **authenticated and fails clo
 4. **Least privilege.** The sidecar needs `CAP_SYS_PTRACE` and `shareProcessNamespace`;
    grant nothing more, and do not run it privileged. The shipped manifest also sets
    `allowPrivilegeEscalation: false`, the `RuntimeDefault` seccomp profile and resource
-   limits. Running as non-root with all capabilities dropped is in the manifest only as a
-   commented block that has **not been tested** against a real attach (see
+   limits. The sidecar runs as root; running it as non-root with all capabilities dropped is
+   in the manifest only as a commented block, because the Task tools fail with it (see
    [deploy/README.md](../deploy/README.md)).
 5. **Audit.** Each `tools/call` is logged under the `ClrVoyant.Audit` category as
    `tools/call <tool> -> ok | error | canceled`; a call that failed with an exception also
@@ -135,11 +135,13 @@ HTTP removes the implicit local boundary, so it is **authenticated and fails clo
 
 | Capability | Needed for | Risk |
 |---|---|---|
-| `CAP_SYS_PTRACE` | netcoredbg attach; ClrMD `/proc/<pid>/mem` read | Lets the container inspect and attach to other processes' memory. |
+| `CAP_SYS_PTRACE` | ClrMD reading the app's memory; seeing and attaching to an app of another user | Lets the container inspect and attach to other processes' memory. |
 | `shareProcessNamespace` | the sidecar sees the app process | Containers in the pod can see and signal each other's processes. |
+| `/tmp` shared with the app | the debugger's pipes to the app's runtime | The sidecar can read and change the app's temporary files. |
+| Sidecar image built from the app's image | the debugger opens the app's assemblies, PDBs and runtime | Whatever is in the app's image is in the sidecar's too. |
 
-These are exactly why hardened clusters drop them by default: adding them is a
-deliberate, operator-granted decision for a debugging window.
+The first two are not granted by default, and hardened clusters may refuse them: adding them
+is a deliberate, operator-granted decision for a debugging window.
 
 ## Non-goals
 

@@ -537,8 +537,20 @@ public sealed class Session : IAsyncDisposable
             _fnResult[_fnBps[i].id] = results[i] with { Id = _fnBps[i].id };
     }
 
-    public Task SetExceptionBreakpointsAsync(IReadOnlyList<string> filters, CancellationToken ct = default)
-        => Engine.SetExceptionBreakpointsAsync(filters, ct);
+    // The exception filters the engine accepted last, kept so a restart can give them to the new
+    // engine; null until the caller sets some. Guarded by _bpLock, like the breakpoint sets.
+    IReadOnlyList<string>? _exceptionFilters;
+
+    public async Task SetExceptionBreakpointsAsync(IReadOnlyList<string> filters, CancellationToken ct = default)
+    {
+        await _bpLock.WaitAsync(ct);
+        try
+        {
+            await Engine.SetExceptionBreakpointsAsync(filters, ct);
+            _exceptionFilters = [.. filters];
+        }
+        finally { _bpLock.Release(); }
+    }
 
     // --- Execution control (wait-based) ---
     public Task<StopOutcome> ContinueAsync(int? threadId, TimeSpan timeout, CancellationToken ct = default)
@@ -745,7 +757,8 @@ public sealed class Session : IAsyncDisposable
     /// <summary>Restart the debuggee in place, keeping the same session id and
     /// breakpoint set. Terminates the current engine, swaps in <paramref name="newEngine"/>
     /// (a DAP engine is single-use — the netcoredbg handshake cannot be replayed),
-    /// relaunches with <paramref name="req"/>, then re-applies all breakpoints.</summary>
+    /// relaunches with <paramref name="req"/>, then re-applies all breakpoints and the exception
+    /// filters.</summary>
     /// <remarks>If the relaunch fails, the new engine is torn down and the session is left
     /// Exited — no process, but its id, launch request and breakpoints kept — so the
     /// caller can fix the cause and restart again, or discard it with debug_stop. The
@@ -795,13 +808,15 @@ public sealed class Session : IAsyncDisposable
         }
     }
 
-    // Re-send the desired breakpoint set for every file to the current engine
-    // (used after an engine swap on restart). Results remap onto the stable ids.
+    // Re-send the exception filters and the desired breakpoint set for every file to the current
+    // engine (used after an engine swap on restart). Results remap onto the stable ids.
     async Task ReapplyAllBreakpointsAsync(CancellationToken ct)
     {
         await _bpLock.WaitAsync(ct);
         try
         {
+            if (_exceptionFilters is not null)
+                await Engine.SetExceptionBreakpointsAsync(_exceptionFilters, ct);
             foreach (var path in _bpsByFile.Keys.ToList())
                 await ResendAsync(path, ct);
             if (_fnBps.Count > 0)

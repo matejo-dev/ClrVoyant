@@ -139,7 +139,8 @@ and `windows-latest`:
   22.04.
 
 A separate job, `sidecar image`, builds `deploy/Dockerfile` on `ubuntu-latest` and checks that
-the bundled engine starts inside it and that the server answers over HTTP only with the token.
+the bundled engine starts inside it, that the server answers over HTTP only with the token, and,
+with `scripts/smoke-sidecar.ps1`, that it debugs an app in another container.
 
 [`codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL for C#, and Dependabot
 updates the workflow actions, NuGet packages and the Docker base images
@@ -182,8 +183,10 @@ otherwise they use the build output of the given `-Configuration`/`-Framework`.
 | `smoke-new-tools.ps1` | `get_debug_instructions`, a content breakpoint, `restart_debugging`, `clear_all_breakpoints` against SampleApp. |
 | `smoke-debug-test.ps1` | `debug_test` runs a suspended test and attaches; a breakpoint hits in the test host. |
 | `smoke-http.ps1` | HTTP transport: fail-closed without a token, `401` without or with a wrong bearer, `initialize` accepted with the right one. |
+| `smoke-sidecar.ps1` | The pod recipe between two containers (needs Docker): the sidecar image built from the app's image attaches, stops at a breakpoint, lists Tasks and detaches, for a .NET 8 and a .NET 10 app. |
 
-The smokes are manual aids, not part of CI.
+`smoke-sidecar.ps1` runs in CI, in the `sidecar image` job. The others are manual aids, not part
+of CI.
 
 ## Spikes
 

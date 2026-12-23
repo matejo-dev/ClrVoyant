@@ -107,6 +107,14 @@ public class IntegrationControlTests
             var info = await InspectionTools.GetExceptionInfo(mgr, null);
             Assert.NotNull(info);
             Assert.Contains("InvalidOperationException", info!.TypeName + " " + info.Description);
+
+            // A restart starts a new netcoredbg, which knows no filters: the session gives it these.
+            await LifecycleTools.RestartDebugging(mgr);
+            if (LifecycleTools.DebugStatus(mgr).State != SessionState.Stopped)
+                await ExecutionTools.WaitForAnyStop(mgr, 10000);
+            var again = await ExecutionTools.Continue(mgr, null, 20000);
+            StopAssert.Stopped(mgr, again);
+            Assert.Equal("exception", again.Stop!.Reason);
         }
         finally { await Cleanup(mgr); }
     }

@@ -1,8 +1,8 @@
-# ClrVoyant as an in-POD debug sidecar (Linux, HTTP transport).
+# The ClrVoyant server as a Linux image (HTTP transport).
 #
-# The agent connects over HTTP from outside the cluster (port-forward / ingress);
-# netcoredbg + ClrMD attach to the target process LOCALLY, co-located in the POD
-# (see ../docs/remote-debugging-pod.md). HTTP always requires CLRVOYANT_AUTH_TOKEN
+# This image debugs programs it launches itself. To debug an app in ANOTHER container
+# (a pod sidecar), use it as the input of sidecar.Dockerfile: the sidecar also needs the
+# app's files and .NET runtime (see ../docs/remote-debugging-pod.md). HTTP always requires CLRVOYANT_AUTH_TOKEN
 # (the image does not bake one in — the server fails closed without it).
 #
 # Build from the repository root:  docker build -f deploy/Dockerfile -t clrvoyant .

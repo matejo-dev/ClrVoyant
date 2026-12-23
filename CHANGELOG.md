@@ -10,11 +10,39 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Breaking
+
+- **`set_breakpoint` and `set_function_breakpoint` no longer take `hitCondition`, nor
+  `set_breakpoint` `logMessage`.** They never worked: netcoredbg (3.1.3 and 3.2.0) ignores
+  both without an error, so a "logpoint" logged nothing and stopped the program at every hit.
+  `condition` works and stays. A client that still sends the removed arguments gets a plain
+  breakpoint, as before: the server ignores arguments a tool does not have.
+
 ### Changed
 
 - The install scripts register VS Code in Copilot's user file (`~/.copilot/mcp-config.json`,
   key `mcpServers`) instead of this repository's `.vscode/mcp.json`, whose format VS Code has
   deprecated. They also know `devin`, where Windsurf's documentation now leads.
+
+### Fixed
+
+- **`restart_debugging` keeps the exception filters.** The new debugger was given the
+  breakpoints but not the filters set with `set_exception_breakpoints`, so a rerun went past the
+  exception it was restarted to stop on.
+- **With one session left, it is the active one.** After ending the active one of three
+  sessions and then another by its id, calls without `sessionId` still failed asking which one.
+- **`list_methods` leaves out the methods of compiler-generated types** (`MoveNext` of async
+  state machines, closures), as its description said.
+- Tool descriptions and `docs/tools.md` corrected where they did not match the behaviour: which
+  session is active, `verified` in the breakpoint lists, exceptions nobody handles with an empty filter
+  list, breakpoints in startup code, conditions running code in the target.
+- **The pod recipe in `deploy/` works.** As shipped, `debug_attach` failed from the sidecar: the
+  two containers did not share `/tmp`, where the .NET runtime creates the debugger's pipes. With
+  that alone breakpoints still never bound, and a .NET 8 app could not be attached, because the
+  sidecar lacked the app's files and runtime. The sidecar image is now built from the app's image
+  (`deploy/sidecar.Dockerfile`), the manifest shares `/tmp`, and CI runs a whole session
+  between two containers. The guides also say what a stop does to the app: it answers nothing,
+  and stays frozen if the sidecar dies or an attach fails at netcoredbg's 5 s limit.
 
 ## [0.5.0] - 2026-12-15
 
