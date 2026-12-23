@@ -174,7 +174,8 @@ reported, not targeted.
 
 PowerShell scripts that drive the **built server** over its real transport.
 `scripts/mcp-driver.ps1` is a reusable MCP-stdio harness (`Handshake`, `Call`,
-`Stop-Driver`); `scripts/smoke-common.ps1` resolves the server. Each smoke takes
+`Stop-Driver`); `scripts/smoke-common.ps1` resolves the server. Each smoke
+of the built server takes
 `-ServerPath` (the apphost or `ClrVoyant.Server.dll`), and the HTTP smoke a `-Port`;
 otherwise they use the build output of the given `-Configuration`/`-Framework`.
 
