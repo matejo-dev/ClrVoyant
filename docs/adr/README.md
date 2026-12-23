@@ -23,7 +23,7 @@ decisions themselves, not reconstructed long after.
 | [0007](0007-child-process-auto-attach.md) | Tiered child-process auto-attach | Accepted (updated 2026-11-25) | 2026-06-03 |
 | [0008](0008-cross-os-heap-read.md) | Cross-OS heap read (Windows snapshot vs Linux passive) | Accepted | 2026-06-04 |
 | [0009](0009-http-transport-mandatory-auth.md) | HTTP transport with mandatory bearer auth (fail-closed) | Accepted (updated 2026-11-25) | 2026-06-04 |
-| [0010](0010-pod-remote-debug-topology.md) | Remote/POD debugging topology (sidecar) | Accepted (updated 2026-11-25) | 2026-06-04 |
+| [0010](0010-pod-remote-debug-topology.md) | Remote/POD debugging topology (sidecar) | Accepted (updated 2026-12-23) | 2026-06-04 |
 | [0011](0011-supported-architectures.md) | Supported architectures (x64 + linux-arm64) | Accepted (updated 2026-11-25) | 2026-06-04 |
 | [0012](0012-tool-errors-as-results.md) | Tool errors are returned as results, from one dispatch-boundary filter | Accepted | 2026-11-25 |
 | [0013](0013-bounded-paged-tool-results.md) | Bounded, paged tool results | Accepted (updated 2026-12-14) | 2026-11-25 |

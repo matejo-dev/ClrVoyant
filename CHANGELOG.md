@@ -10,6 +10,16 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Fixed
+
+- **The pod recipe in `deploy/` works.** As shipped, `debug_attach` failed from the sidecar: the
+  two containers did not share `/tmp`, where the .NET runtime creates the debugger's pipes. With
+  that alone breakpoints still never bound, and a .NET 8 app could not be attached, because the
+  sidecar lacked the app's files and runtime. The sidecar image is now built from the app's image
+  (`deploy/sidecar.Dockerfile`), the manifest shares `/tmp`, and CI runs a whole session
+  between two containers. The guides also say what a stop does to the app: it answers nothing,
+  and stays frozen if the sidecar dies or an attach fails at netcoredbg's 5 s limit.
+
 ## [0.5.0] - 2026-12-15
 
 ### Breaking
