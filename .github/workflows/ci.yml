@@ -162,3 +162,15 @@ jobs:
           test "$code" = 401
           response=$(post -H "Authorization: Bearer $token")
           grep -o '"serverInfo":{"name":"ClrVoyant.Server"[^}]*}' <<<"$response"
+
+      # Builds SampleApp; its .NET 8 variant needs no .NET 8 SDK, only the targeting pack.
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      # The pod recipe end to end, without a cluster: a sidecar built from an app image
+      # (deploy/sidecar.Dockerfile) attaches to that app in another container, hits a
+      # breakpoint and lists its Tasks, for a .NET 8 and a .NET 10 app.
+      - name: Sidecar debugs an app in another container
+        shell: pwsh
+        run: ./scripts/smoke-sidecar.ps1 -ClrVoyantImage clrvoyant:ci
