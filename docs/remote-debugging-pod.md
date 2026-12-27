@@ -103,8 +103,9 @@ address.
 1. `list_processes()` — sees processes in the shared PID namespace, with their command
    lines (which can contain secrets); finds the app's PID.
 2. `debug_attach(<pid>)` — netcoredbg connects to the app's runtime and becomes the
-   controller (can stop it, set breakpoints, step). It has a fixed 5 s to do so. If it runs
-   out (`0x80004005`), the app is left frozen: restart the pod before trying again.
+   controller (can stop it, set breakpoints, step). On a busy node or a cold disk this can take
+   longer than netcoredbg's fixed 5 s; the server then waits up to 30 s more for it to complete.
+   If the call still fails that way, the app can be left frozen: restart the pod.
 3. `set_function_breakpoint`, `continue`, `get_callstack`, `get_variables`, … — as local.
    The app's sources are not in the sidecar, so `set_breakpoint` cannot match a line by its
    `content` there.

@@ -85,8 +85,9 @@ inspection tests.
 - **Control and lifecycle:** function breakpoint binding with no source line, a rejected
   attach surfacing netcoredbg's real error, `env` reaching the debuggee and surviving a
   restart, exit code and captured output, `debug_stop` killing a launched process but
-  only detaching an attached one (unless `terminate: true`), several concurrent
-  sessions, child auto-attach with `ParentApp` ending with the launched tree, the server
+  only detaching an attached one (unless `terminate: true`), an attach that outlasts
+  netcoredbg's 5 s limit, completed or cancelled, not freezing its target
+  (`LateAttachTests`, Linux only), several concurrent sessions, child auto-attach with `ParentApp` ending with the launched tree, the server
   being killed leaving no orphan processes (`ServerKilledTests`), eviction of heap
   snapshots when a process ends. `debug_test` is covered by the unit tests of
   `TestDebugLauncher` and by `scripts/smoke-debug-test.ps1`, not by an integration test.

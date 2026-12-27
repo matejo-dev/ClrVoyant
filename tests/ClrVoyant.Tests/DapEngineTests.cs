@@ -473,6 +473,90 @@ public class DapEngineTests : IDisposable
         Assert.EndsWith("0x80070057", ex.Message);
     }
 
+    // ---- an attach netcoredbg completes after its own 5 s limit (GitHub issue #81) ----
+
+    const string AttachNotYet = "Failed command 'configurationDone' : 0x80004005";
+
+    // configurationDone runs out of netcoredbg's limit; 'threads' is refused `refusals` times (the
+    // attach is still going on) and answered from then on (it has completed).
+    void ScriptLateAttach(int refusals, string refusal = AttachNotYet, Action? onRefused = null)
+    {
+        JsonElement? startRequest = null;
+        _adapter.Script((req, a) =>
+        {
+            switch (req.GetProperty("command").GetString())
+            {
+                case "attach": startRequest = req; a.Event("initialized"); break;
+                case "configurationDone": a.Respond(startRequest!.Value); a.Reject(req, refusal); break;
+                case "threads" when refusals-- > 0: a.Reject(req, "Failed command 'threads' : 0x80004005"); onRefused?.Invoke(); break;
+                case "threads": a.Respond(req, new { threads = new[] { new { id = 1, name = "t1" } } }); break;
+                default: a.Respond(req); break;
+            }
+        });
+    }
+
+    string[] Commands() => [.. _adapter.Received.Select(r => r.GetProperty("command").GetString()!)];
+
+    // The pid must be a live process: the engine stops waiting for one that has ended.
+    [Fact]
+    public async Task An_attach_that_completes_after_netcoredbgs_limit_is_an_attach()
+    {
+        ScriptLateAttach(refusals: 2);
+
+        await _engine.AttachAsync(Environment.ProcessId).WaitAsync(Bound);
+
+        Assert.Equal(SessionState.Running, _engine.State);
+        Assert.Equal(["initialize", "attach", "configurationDone", "threads", "threads", "threads"], Commands());
+    }
+
+    [Fact]
+    public async Task A_cancelled_attach_is_disconnected_only_once_it_has_completed()
+    {
+        using var cts = new CancellationTokenSource();
+        ScriptLateAttach(refusals: 3, onRefused: cts.Cancel);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _engine.AttachAsync(Environment.ProcessId, cts.Token).WaitAsync(Bound));
+
+        await _engine.TerminateAsync(terminateDebuggee: false).WaitAsync(Bound);
+
+        // A disconnect before the last 'threads' (the first one answered) would freeze the target.
+        Assert.Equal(["threads", "threads", "threads", "threads", "disconnect"], Commands()[3..]);
+    }
+
+    [Fact]
+    public async Task An_attach_that_never_completes_fails_saying_the_process_may_be_frozen()
+    {
+        using var adapter = new FakeAdapter();
+        await using var engine = new DapEngine(adapter.Client) { LateAttachLimit = TimeSpan.FromMilliseconds(300) };
+        adapter.Script((req, a) =>
+        {
+            switch (req.GetProperty("command").GetString())
+            {
+                case "attach": a.Respond(req); a.Event("initialized"); break;
+                case "configurationDone": a.Reject(req, AttachNotYet); break;
+                case "threads": a.Reject(req, "Failed command 'threads' : 0x80004005"); break;
+                default: a.Respond(req); break;
+            }
+        });
+
+        var ex = await Assert.ThrowsAsync<TimeoutException>(() => engine.AttachAsync(Environment.ProcessId).WaitAsync(Bound));
+
+        Assert.StartsWith($"netcoredbg did not finish attaching to process {Environment.ProcessId}", ex.Message);
+        Assert.Contains("0x80004005", ex.Message);
+        Assert.Contains("frozen", ex.Message);
+    }
+
+    [Fact]
+    public async Task A_refused_attach_is_passed_on_at_once_and_ending_it_waits_for_nothing()
+    {
+        ScriptLateAttach(refusals: int.MaxValue, refusal: "Failed command 'configurationDone' : 0x80131c08");
+
+        var ex = await Assert.ThrowsAsync<DapException>(() => _engine.AttachAsync(Environment.ProcessId).WaitAsync(Bound));
+        await _engine.TerminateAsync(terminateDebuggee: false).WaitAsync(Bound);
+
+        Assert.EndsWith("0x80131c08", ex.Message);
+        Assert.Equal(["initialize", "attach", "configurationDone", "disconnect"], Commands());
+    }
+
     // ---- pause needs a live thread; the engine checks it against the debugger's list (GitHub issue #21) ----
 
     // The adapter lists these threads, refuses pause with `pauseRefusal` (null: accepts it), and

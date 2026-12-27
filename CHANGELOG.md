@@ -10,6 +10,16 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Fixed
+
+- **An attach that takes longer than netcoredbg's fixed 5 s no longer fails and freezes the
+  process.** netcoredbg answers `0x80004005` when its limit runs out but goes on attaching; the
+  server took that as a failure and disconnected before the attach was complete, which left the
+  process stopped for good and refusing every later attach. `debug_attach` now waits up to 30 s
+  more for it to complete, and the session works as any other. An attach the client cancels is
+  also completed before it is undone, for the same reason.
+  ([#81](https://github.com/matejo-dev/ClrVoyant/issues/81))
+
 ## [0.6.0] - 2026-12-23
 
 ### Breaking

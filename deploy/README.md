@@ -83,9 +83,9 @@ The manifest and `sidecar.Dockerfile` meet the first four; if you write your own
 - **While the debugger holds it at a stop, the app answers nothing**: requests hang and a
   liveness probe restarts it. Leave the probe out of the pod you debug, or give it time.
 - **If the sidecar dies during a stop, the app stays frozen.** Restart the pod.
-- **If `debug_attach` fails with `0x80004005`, restart the pod before trying again.**
-  netcoredbg gives the attach a fixed 5 s, and a first attach on a busy node or a cold disk can
-  take longer. The app was then left frozen, and a second attach failed too.
+- **A first `debug_attach` can be slow** on a busy node or a cold disk: the server waits up to
+  35 s for it. If it fails saying netcoredbg did not finish attaching, the app can be left
+  frozen: restart the pod.
 
 ## Connect an agent
 

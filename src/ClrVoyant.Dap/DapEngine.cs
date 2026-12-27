@@ -250,14 +250,57 @@ public sealed class DapEngine : IDebugEngine
         var attach = Observed(_client.RequestAsync("attach", new { request = "attach", type = "coreclr", processId = pid },
             ct, Timeout.InfiniteTimeSpan)); // bounded by ReadyTimeout, as for launch
         await WaitReadyOrThrowAsync(attach, ct);
-        // NOTE: netcoredbg's fixed 5 s startup limit applies here too, and an attach that runs out of it
-        // (a bare 0x80004005) can leave the target frozen. Measured on Linux with the debugger starved
-        // of CPU: still frozen after 40 s, and a second attach failed. Unlike a launch, it cannot simply
-        // be made again. Not fixed: what holds the target there is not known.
-        await _client.RequestAsync("configurationDone", null, ct);
+        _attachPending = true;
+        try { await _client.RequestAsync("configurationDone", null, ct); }
+        catch (DapException ex) when (ex.AdapterMessage?.EndsWith("0x80004005", StringComparison.Ordinal) == true)
+        {
+            // netcoredbg's fixed 5 s startup limit applies here too. It answers this when the limit runs
+            // out, but does not give up: it goes on attaching, and the session then works as any other
+            // (#81). So the answer is only "not yet".
+            bool attached = await AttachCompletedAsync(ct);
+            _attachPending = false; // waited for already: ending the session must not wait again
+            if (!attached)
+                throw new TimeoutException(
+                    $"netcoredbg did not finish attaching to process {pid}: its own 5 s limit ran out ({ex.AdapterMessage}), and " +
+                    $"it was still not attached when the wait for it ended (up to {LateAttachLimit.TotalSeconds:0}s more). " +
+                    "Check that the process still runs and responds: it can be left frozen, and then only a restart brings it back.", ex);
+        }
+        catch (DapException) { _attachPending = false; throw; } // refused: nothing is still attaching
+        _attachPending = false;
         await ObserveStartAsync(attach, ct);
         StartWatching();
         if (_state == SessionState.Starting) _state = SessionState.Running;
+    }
+
+    // True from the moment netcoredbg is told to attach until the attach is known to have completed or
+    // to have been refused. A disconnect sent in between freezes the target for good: its runtime is
+    // already held by the debugger, but netcoredbg does not count itself attached yet, so it skips the
+    // detach that would release it (3.1.3 and 3.2.0, ManagedDebuggerHelpers::DetachFromProcess).
+    volatile bool _attachPending;
+
+    // How much longer than its own 5 s netcoredbg gets to complete an attach. In the starved runs of
+    // #81 the whole call took 9 to 17 s; 30 s leaves room and stays below a client's usual 60 s.
+    internal TimeSpan LateAttachLimit { get; init; } = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan LateAttachPoll = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>Wait until netcoredbg has completed an attach it is still working on. No event says
+    /// so; it refuses <c>threads</c> until then and answers it from then on. False when the target
+    /// ended, the adapter went away or <see cref="LateAttachLimit"/> ran out first.</summary>
+    async Task<bool> AttachCompletedAsync(CancellationToken ct)
+    {
+        using var target = DebuggeeProcess.Open(_pid);
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        while (waited.Elapsed < LateAttachLimit && target?.HasEnded() != true)
+        {
+            try
+            {
+                await _client.RequestAsync("threads", null, ct, LateAttachLimit);
+                return true;
+            }
+            catch (DapException) { await Task.Delay(LateAttachPoll, ct); } // not attached yet
+            catch (Exception e) when (e is TimeoutException or IOException) { return false; }
+        }
+        return false;
     }
 
     // A launch/attach task is awaited only on the happy path; make sure a late failure
@@ -345,6 +388,9 @@ public sealed class DapEngine : IDebugEngine
         }
         else
         {
+            // An attach cut short (the caller cancelled it) must complete before it can be undone.
+            if (_attachPending)
+                try { await AttachCompletedAsync(ct); } catch (OperationCanceledException) { /* disconnect anyway */ }
             try { await _client.RequestAsync("disconnect", new { terminateDebuggee }, ct, DisconnectTimeout); }
             catch { /* adapter already gone, wedged, or cancelled: the caller disposes the engine, which kills it */ }
         }
