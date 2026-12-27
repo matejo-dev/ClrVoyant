@@ -34,9 +34,7 @@ function Call($name, $arguments) {
     try { return $answer | ConvertFrom-Json } catch { return $answer }
 }
 
-$retried = $false
-for ($i = 0; $i -lt $Runtimes.Count; $i++) {
-    $version = $Runtimes[$i]
+foreach ($version in $Runtimes) {
     $id = "$run-$($version.Replace('.', '-'))"
     $ctx = Join-Path $work $version
     try {
@@ -71,16 +69,7 @@ ENTRYPOINT ["dotnet", "SampleApp.dll"]
         }
         if (-not $app) { throw "the app process was not seen from the sidecar. Last error: $lastError" }
 
-        try { $session = Call 'debug_attach' @{ pid = $app.pid } }
-        catch {
-            # netcoredbg's fixed 5 s limit, which a first attach can exceed on a slow disk. It leaves
-            # the app frozen, so the only valid second try is with a new app. Once.
-            if ($retried -or "$_" -notlike '*0x80004005*') { throw }
-            Write-Host "[retry] $_ Starting again with new containers."
-            $retried = $true
-            $i--
-            continue
-        }
+        $session = Call 'debug_attach' @{ pid = $app.pid }
         Write-Host "[ok] attached to pid $($app.pid), $($session.state)" -ForegroundColor Green
         Call 'set_function_breakpoint' @{ functionName = 'Calc.Compute' } | Out-Null
         $stop = Call 'wait_for_any_stop' @{ timeoutMs = 20000 }

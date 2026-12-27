@@ -54,7 +54,7 @@ public class LaunchedProgramEndsTests
     }
 
     // The first process with this name whose parent is parentPid; the others are only looked at.
-    static Process? ChildNamed(string name, int parentPid, IReadOnlySet<int>? except = null)
+    internal static Process? ChildNamed(string name, int parentPid, IReadOnlySet<int>? except = null)
     {
         Process? found = null;
         foreach (var p in Process.GetProcessesByName(name))

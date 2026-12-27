@@ -92,7 +92,10 @@ had already ended, and raises its `Faulted` event so a waiting resume ends at on
 the session's stop sequence so `wait_for_any_stop` can drop events that are no longer
 true. Starting a session is transactional: a failed launch/attach unregisters the
 session, restores the previously active one and ends its engine. A launch that netcoredbg
-abandons at its own fixed 5 s startup limit is made once more, and the result says so.
+abandons at its own fixed 5 s startup limit is made once more, and the result says so. An
+attach that runs out of the same limit is not abandoned by netcoredbg, only answered too early:
+the engine waits up to 30 s for it to complete, and never disconnects in between, which would
+leave the target frozen.
 
 Each session knows whether this server **owns** its debuggee: launched by
 `debug_launch`, started as the `dotnet test` host of `debug_test`, or auto-attached from
