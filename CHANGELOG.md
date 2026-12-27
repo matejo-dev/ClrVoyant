@@ -10,6 +10,12 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Changed
+
+- Dependencies: ModelContextProtocol and ModelContextProtocol.AspNetCore 2.5.0. They need the
+  11.0 versions of ten libraries (`Microsoft.Extensions.*`, `System.Diagnostics.DiagnosticSource`)
+  that .NET 10 has in an older version, so the package now ships them.
+
 ## [0.6.0] - 2026-12-23
 
 ### Breaking
