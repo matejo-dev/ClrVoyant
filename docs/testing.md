@@ -87,8 +87,9 @@ inspection tests.
   restart, exit code and captured output, `debug_stop` killing a launched process but
   only detaching an attached one (unless `terminate: true`), an attach that outlasts
   netcoredbg's 5 s limit, completed or cancelled, not freezing its target
-  (`LateAttachTests`, Linux only), several concurrent sessions, child auto-attach with `ParentApp` ending with the launched tree, the server
-  being killed leaving no orphan processes (`ServerKilledTests`), eviction of heap
+  (`LateAttachTests`, Linux only), several concurrent sessions, child auto-attach with
+  `ParentApp` ending with the launched tree, the server being killed once the program has
+  started leaving no orphan processes (`ServerKilledTests`), eviction of heap
   snapshots when a process ends. `debug_test` is covered by the unit tests of
   `TestDebugLauncher` and by `scripts/smoke-debug-test.ps1`, not by an integration test.
 - **Symbols boundary** (`OptimizedBuildTests`, `NoPdbDebuggingTests`): a PDB, not
