@@ -61,6 +61,16 @@ and `copyright` fields of its `.nuspec`). Versions are in `Directory.Packages.pr
 | `ModelContextProtocol.AspNetCore` | direct | **Apache-2.0** |
 | `ModelContextProtocol.Core` | transitive, via `ModelContextProtocol` | **Apache-2.0** |
 | `Microsoft.Extensions.AI.Abstractions` | transitive, via `ModelContextProtocol.Core` | MIT |
+| `Microsoft.Extensions.Caching.Abstractions` | transitive, via `ModelContextProtocol` | MIT |
+| `Microsoft.Extensions.Hosting.Abstractions` | transitive, via `ModelContextProtocol` | MIT |
+| `Microsoft.Extensions.Logging.Abstractions` | transitive, via `ModelContextProtocol.Core` | MIT |
+| `Microsoft.Extensions.Configuration.Abstractions` | transitive, via `Microsoft.Extensions.Hosting.Abstractions` | MIT |
+| `Microsoft.Extensions.DependencyInjection.Abstractions` | transitive, via `Microsoft.Extensions.Hosting.Abstractions` | MIT |
+| `Microsoft.Extensions.Diagnostics.Abstractions` | transitive, via `Microsoft.Extensions.Hosting.Abstractions` | MIT |
+| `Microsoft.Extensions.FileProviders.Abstractions` | transitive, via `Microsoft.Extensions.Hosting.Abstractions` | MIT |
+| `Microsoft.Extensions.Options` | transitive, via `Microsoft.Extensions.Diagnostics.Abstractions` | MIT |
+| `Microsoft.Extensions.Primitives` | transitive, via `Microsoft.Extensions.Options` | MIT |
+| `System.Diagnostics.DiagnosticSource` | transitive, via `Microsoft.Extensions.Logging.Abstractions` | MIT |
 | `Microsoft.Diagnostics.Runtime` (ClrMD) | direct (of `ClrVoyant.Inspection`) | MIT |
 | `Microsoft.Diagnostics.NETCore.Client` | transitive, via ClrMD | MIT |
 | `Microsoft.Bcl.AsyncInterfaces` | transitive, via `Microsoft.Diagnostics.NETCore.Client` | MIT |
@@ -91,7 +101,7 @@ The upstream `LICENSE` file of the MCP C# SDK reads as follows, verbatim. It sta
 the project is moving from MIT to Apache-2.0 and that contributions not yet relicensed
 remain under the MIT License; it therefore also contains the MIT text.
 
-Source: https://github.com/modelcontextprotocol/csharp-sdk/blob/v2.4.0/LICENSE
+Source: https://github.com/modelcontextprotocol/csharp-sdk/blob/v2.5.0/LICENSE
 
 ```
 The MCP project is undergoing a licensing transition from the MIT License to the Apache License, Version 2.0 ("Apache-2.0"). All new code and specification contributions to the project are licensed under Apache-2.0. Documentation contributions (excluding specifications) are licensed under CC-BY-4.0.
