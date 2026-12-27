@@ -44,3 +44,10 @@ ptrace lock, so it does not block ClrMD's reads.
   than a passive read. Not the default.
 - **Detach netcoredbg, snapshot, reattach** — loses the "same stop" guarantee and
   perturbs control. Rejected.
+
+## Update (2026-12-23)
+
+The decision stands; the mechanism named above was wrong. The pinned ClrMD (3.1.512801) reads
+the target through `process_vm_readv`, not `/proc/<pid>/mem`; a fallback to that file exists
+only from ClrMD 4. The permission it needs is the same (`CAP_SYS_PTRACE` for a process of
+another user, or where the system restricts ptrace).

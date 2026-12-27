@@ -39,6 +39,7 @@ public static class AssemblyMethodScanner
             var type = md.GetTypeDefinition(typeHandle);
             string declaringType = FullTypeName(md, type);
             if (declaringType.Length == 0) continue; // <Module> and the like
+            if (declaringType.Contains('<')) continue; // compiler-generated type (state machine, closure), or nested in one
             if (typeFilter is not null && !declaringType.Contains(typeFilter, StringComparison.OrdinalIgnoreCase))
                 continue;
 

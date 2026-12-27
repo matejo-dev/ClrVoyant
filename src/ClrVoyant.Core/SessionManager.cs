@@ -197,8 +197,8 @@ public sealed class SessionManager : IAsyncDisposable
     /// outlive the session writing to nothing, and on Windows netcoredbg ends it on detach
     /// anyway. It is ended exactly as with terminate=true, so it ends the same way on every
     /// OS. The session is removed first and always disposed,
-    /// even if ending the engine fails. If the active session ends, the only remaining one
-    /// becomes active; with several left none is, so tools must be told which.</summary>
+    /// even if ending the engine fails. If the active session ends, or none was active, the only
+    /// remaining one becomes active; with several left none is, so tools must be told which.</summary>
     /// <returns>A note for the caller when the session did not do what was asked (a
     /// launched program was ended although <paramref name="terminate"/> was false);
     /// otherwise null.</returns>
@@ -207,7 +207,8 @@ public sealed class SessionManager : IAsyncDisposable
         var s = Resolve(sessionId);
         if (!_sessions.TryRemove(s.Id, out _))
             throw new KeyNotFoundException($"Session '{s.Id}' has already ended.");
-        if (_activeId == s.Id)
+        // Also when no session was active: ending one of two then leaves a single one to mean.
+        if (_activeId is null || _activeId == s.Id)
         {
             var remaining = _sessions.Keys.ToList();
             _activeId = remaining.Count == 1 ? remaining[0] : null;

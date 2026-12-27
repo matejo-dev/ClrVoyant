@@ -28,8 +28,9 @@ public class AssemblyMethodScannerTests
         var methods = AssemblyMethodScanner.ListMethods(TestPaths.SampleAppDll).Items;
         Assert.NotEmpty(methods);
         // Local functions / state machines (mangled '<...>' names) are not breakable
-        // by name, so they must never appear.
-        Assert.DoesNotContain(methods, m => m.Method.Contains('<'));
+        // by name, so they must never appear. A state machine's own methods have plain names
+        // (MoveNext): there the mangled name is the declaring type's.
+        Assert.DoesNotContain(methods, m => m.FullName.Contains('<'));
     }
 
     [Fact]

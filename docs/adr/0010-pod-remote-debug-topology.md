@@ -66,3 +66,38 @@ The topology is unchanged. The artefacts changed:
   present only as a **commented, untested** block: for a non-root user the added
   capability is not in the effective set, so ptrace of a process owned by another uid is
   expected to fail. It has not been validated against a real attach.
+
+## Update (2026-12-23): the sidecar image is built from the app's image
+
+The decision (a sidecar, HTTP for the agent only) stands. The recipe did not work as written;
+trying it between two containers showed why. The spike and `ServerSmoke` had debugged a program
+the server launched itself, over stdio, in one container.
+
+| Pod | `debug_attach` | Breakpoints |
+|---|---|---|
+| as shipped until 0.5.0 | fails, `0x80131c08` | - |
+| plus a `/tmp` volume in both containers | works | never bind |
+| plus the app's files at the same path | works | bind and hit |
+| the same, with a .NET 8 app and only .NET 10 in the sidecar | fails, `0x80131c3c` | - |
+
+The debugger reaches the runtime through pipes the runtime creates in `/tmp`, and opens the
+app's assemblies, PDBs and exact runtime by the paths the app loaded them from. So:
+
+- **The sidecar image is the app's image plus ClrVoyant** (`deploy/sidecar.Dockerfile`): files
+  and runtime match by construction, for any app runtime version. The server brings its own
+  .NET 10 under `/clrvoyant`, so nothing of the app's image is overwritten. The cost is one
+  sidecar image per app image. This narrows the "decoupling" that made the sidecar the default
+  above: the containers stay separate, the images do not.
+- **`/tmp` is a volume shared by both containers.**
+- **The sidecar runs as root.** With the commented non-root block and the app's uid, attach and
+  breakpoints work and the Task tools fail (`kernel.yama.ptrace_scope=1`).
+- **CI runs the whole session** (`scripts/smoke-sidecar.ps1`) on linux-x64, in containers that
+  share what the pod shares. The manifest itself was tried once, on k3s 1.34, with .NET 8 and
+  10 apps.
+
+`CAP_SYS_PTRACE` is not what lets netcoredbg attach, as the decision above says: netcoredbg is
+not a ptrace tracer. ClrMD's memory read needs it, and so does inspecting a process of another user.
+
+Alternative considered: one generic sidecar image, with an init container copying the app into
+a volume mounted in both at the same path. One image for all apps, but the runtime has to be
+matched separately and the manifest is longer. Rejected.

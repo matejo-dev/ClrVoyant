@@ -5,7 +5,7 @@
 #   ./scripts/install.sh                 # installs the tool, prints the snippet
 #   ./scripts/install.sh --client cursor # installs + registers (needs jq to merge)
 #
-# Clients: claude-code | claude-desktop | cursor | windsurf | vscode
+# Clients: claude-code | claude-desktop | cursor | devin | windsurf | vscode
 set -euo pipefail
 
 usage() {
@@ -17,8 +17,10 @@ Packs the server, installs/updates the `ClrVoyant` .NET global tool (command:
 
 Options:
   --client <name>      print (default) | claude-code | claude-desktop | cursor |
-                       windsurf | vscode. With anything but `print`, the client's
-                       config file is merged (needs `jq`); a timestamped backup
+                       devin | windsurf | vscode. `windsurf` writes the file older
+                       Windsurf versions read; its documentation now describes Devin's.
+                       With anything but `print`, the client's config file is
+                       merged (needs `jq`); a timestamped backup
                        `<config>.bak.<yyyymmddhhmmss>` is written next to it first,
                        and the file's permissions are preserved.
   --server-name <name> Name of the MCP server entry (default: clrvoyant).
@@ -53,13 +55,17 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # --client (or a missing jq) does not leave the tool installed but unregistered.
 CONFIG=""
 KEY=""
+ENTRY='{ "command": "clrvoyant" }'
 case "$CLIENT" in
   print)          ;;
   claude-code)    CONFIG="$HOME/.claude.json";                              KEY="mcpServers";;
   claude-desktop) CONFIG="$HOME/.config/Claude/claude_desktop_config.json"; KEY="mcpServers";;
   cursor)         CONFIG="$HOME/.cursor/mcp.json";                          KEY="mcpServers";;
+  devin)          CONFIG="$HOME/.config/devin/mcp_config.json";             KEY="mcpServers";;
   windsurf)       CONFIG="$HOME/.codeium/windsurf/mcp_config.json";         KEY="mcpServers";;
-  vscode)         CONFIG="$REPO_ROOT/.vscode/mcp.json";                     KEY="servers";;
+  # The Copilot user file. .vscode/mcp.json (key "servers") is for VS Code's deprecated Local harness.
+  vscode)         CONFIG="${COPILOT_HOME:-$HOME/.copilot}/mcp-config.json"; KEY="mcpServers"
+                  ENTRY='{ "type": "stdio", "command": "clrvoyant", "tools": ["*"] }';;
   *) echo "error: unknown client: $CLIENT" >&2; usage >&2; exit 2;;
 esac
 
@@ -95,12 +101,11 @@ Add this to your MCP client config:
   }
 }
 
-(VS Code's mcp.json uses the key "servers" instead of "mcpServers".)
 EOF
   exit 0
 fi
 
-JQ_FILTER='.[$k] = ((.[$k] // {}) + { ($n): { "command": "clrvoyant" } })'
+JQ_FILTER='.[$k] = ((.[$k] // {}) + { ($n): $e })'
 
 mkdir -p "$(dirname "$CONFIG")"
 TMP="$(mktemp)"
@@ -108,7 +113,7 @@ TMP="$(mktemp)"
 # Merge into a temp file first: if the existing config is not valid JSON (or not an
 # object) jq fails and the original is left untouched.
 if [ -s "$CONFIG" ]; then
-  if ! jq --arg k "$KEY" --arg n "$SERVER_NAME" "$JQ_FILTER" "$CONFIG" > "$TMP"; then
+  if ! jq --arg k "$KEY" --arg n "$SERVER_NAME" --argjson e "$ENTRY" "$JQ_FILTER" "$CONFIG" > "$TMP"; then
     echo "error: could not merge into $CONFIG (is it valid JSON with an object at the top level?). Nothing was changed." >&2
     exit 1
   fi
@@ -116,7 +121,7 @@ if [ -s "$CONFIG" ]; then
   cp -p "$CONFIG" "$BACKUP"
   echo "Backed up the existing config to: $BACKUP"
 else
-  printf '{}\n' | jq --arg k "$KEY" --arg n "$SERVER_NAME" "$JQ_FILTER" > "$TMP"
+  printf '{}\n' | jq --arg k "$KEY" --arg n "$SERVER_NAME" --argjson e "$ENTRY" "$JQ_FILTER" > "$TMP"
 fi
 
 # Write through the existing file (not mv): keeps its permissions, owner and any

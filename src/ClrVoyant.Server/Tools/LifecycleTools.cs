@@ -64,7 +64,7 @@ public static class LifecycleTools
     }
 
     [McpServerTool(Name = "debug_status", Title = "Get a debug session's state", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the current state of a debug session (starting/running/stopped/exited) and, when stopped, the current stop: location and stopId. Also the processor time the debuggee has used so far (cpuTimeMs, absent once it has ended or when it cannot be read) and the time of this read (readAt): call it twice while the target runs; cpuTimeMs growing means it is working, flat means it waits (a lock, I/O, a sleep). A 'message' is present only when the state needs explaining: the debuggee ended but netcoredbg did not report it, so the exit code is unknown.")]
+    [Description("Get the current state of a debug session (starting/running/stopped/exited/faulted) and, when stopped, the current stop: location and stopId. Also the processor time the debuggee has used so far (cpuTimeMs, absent once it has ended or when it cannot be read) and the time of this read (readAt): call it twice while the target runs; cpuTimeMs growing means it is working, flat means it waits (a lock, I/O, a sleep). A 'message' is present only when the state needs explaining: the debuggee ended but netcoredbg did not report it, so the exit code is unknown.")]
     public static SessionInfo DebugStatus(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null)
@@ -101,7 +101,7 @@ public static class LifecycleTools
         => sessions.Resolve(sessionId).GetOutput(maxChars);
 
     [McpServerTool(Name = "restart_debugging", Title = "Restart a launched session", ReadOnly = false, Destructive = true, Idempotent = false, OpenWorld = false)]
-    [Description("Restart a launched session in place: terminate the debuggee and relaunch it with the SAME program/args, keeping the same session id and all breakpoints. Only works for sessions started with debug_launch (not debug_attach). Returns the restarted session's info.")]
+    [Description("Restart a launched session in place: terminate the debuggee and relaunch it with the SAME program/args, keeping the same session id, all breakpoints and the exception filters. They are set once the program is running again: to stop in startup code, launch with stopAtEntry (a restart keeps it). Only works for sessions started with debug_launch (not debug_attach). Returns the restarted session's info.")]
     public static Task<SessionInfo> RestartDebugging(
         SessionManager sessions,
         [Description("Session id; omit for the active session.")] string? sessionId = null,

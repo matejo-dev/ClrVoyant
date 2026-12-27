@@ -6,8 +6,7 @@ image) lives in [`deploy/`](../deploy/README.md).
 
 Decisions behind this: [ADR-0009](adr/0009-http-transport-mandatory-auth.md)
 (HTTP+auth), [ADR-0010](adr/0010-pod-remote-debug-topology.md) (sidecar topology),
-[ADR-0008](adr/0008-cross-os-heap-read.md) (Linux heap read). The risk was
-de-risked by the Linux spike (`spike/linux/FINDINGS.md`).
+[ADR-0008](adr/0008-cross-os-heap-read.md) (Linux heap read).
 
 ## The one idea to get right: two separate links
 
@@ -23,32 +22,36 @@ flowchart LR
         end
     end
     agent -->|"LINK 1: HTTP + bearer<br/>(kubectl port-forward)"| srv
-    eng -->|"LINK 2: ptrace / proc<br/>local, needs CAP_SYS_PTRACE"| app
+    eng -->|"LINK 2: debugger pipes in /tmp,<br/>memory reads (CAP_SYS_PTRACE)"| app
 ```
 
 1. **Agent → MCP server** — over **HTTP** (with a bearer token). This is the link
    HTTP transport unlocks: the agent is on your laptop, the server is in the cluster.
 2. **Server → debugged process** — netcoredbg and ClrMD have **no network attach**.
-   They read the process *locally* via kernel facilities (`ptrace`, `/proc`). So
-   ClrVoyant must live **in the same POD** as the app.
+   netcoredbg talks to the app's runtime through pipes in `/tmp`; ClrMD reads the
+   process's memory through the kernel. Both are *local*. So ClrVoyant must live **in the same POD** as the app.
 
 Takeaway: **HTTP makes only the agent remote. The engine stays glued to the app.**
 That is why the deployment is a sidecar — not ClrVoyant somewhere else reaching in.
 
-## Why sidecar + shareProcessNamespace + SYS_PTRACE
+## What the sidecar needs from the app
 
-By default each container in a POD has its **own PID namespace**: the sidecar would
-not see the app's process at all. Three ingredients fix that:
+By default the containers of a POD share neither processes nor files: the sidecar would
+not see the app's process at all. Five ingredients fix that:
 
 | Ingredient | Why |
 |---|---|
 | `shareProcessNamespace: true` | One POD-wide PID namespace, so the sidecar sees the app in `/proc` (this is what makes `list_processes` work). |
-| `CAP_SYS_PTRACE` on the sidecar | Lets netcoredbg attach (ptrace) and ClrMD read `/proc/<pid>/mem` of a process it doesn't own. Hardened clusters drop it by default. |
+| `/tmp` shared by both containers | The app's runtime creates there the pipes the debugger connects to. Without it, `debug_attach` fails (`0x80131c08`). |
+| The app's files and .NET runtime in the sidecar, **at the same paths** | The debugger opens the app's assemblies and PDBs, and libraries of its exact runtime, by the paths the app loaded them from. Without the files, breakpoints never bind; without the runtime, the attach fails. This is why the sidecar image is built from the app's image. |
+| `CAP_SYS_PTRACE` on the sidecar | The kernel asks for it when ClrMD reads the memory of a process that is not its child, or anything of a process of another user. Not granted by default; a hardened cluster may refuse it. |
 | **PDBs in the app image** | Without `.pdb` there is no line↔IL map: no source breakpoints, no local variable names. The app image must be debug-friendly. |
 
 ## End-to-end flow
 
-### A. Build the image — [`deploy/Dockerfile`](../deploy/Dockerfile)
+### A. Build the images
+
+First the server's image, from [`deploy/Dockerfile`](../deploy/Dockerfile):
 - `sdk` stage (.NET 10 SDK image): `dotnet publish` the server. Publish stages netcoredbg for **all
   supported RIDs** under `/app/tools/netcoredbg/<rid>/` (downloaded + SHA-256
   verified at publish time with built-in MSBuild tasks).
@@ -62,16 +65,21 @@ not see the app's process at all. Three ingredients fix that:
   bearer token stays the gate). The **token is not baked in**: the server fails closed
   without `CLRVOYANT_AUTH_TOKEN`.
 
+Then the sidecar's, from [`deploy/sidecar.Dockerfile`](../deploy/sidecar.Dockerfile): your app's
+image plus the server and its own copy of .NET 10 under `/clrvoyant`. The app's files and
+runtime are where they are in the app's container because it is the same image. It is rebuilt
+with every app image.
+
 ### B. Deploy — [`deploy/clrvoyant-sidecar.yaml`](../deploy/clrvoyant-sidecar.yaml)
-A `Deployment` with `shareProcessNamespace: true`, the `app` container and the
-`clrvoyant` sidecar, plus a ClusterIP `Service`. The token comes from a `Secret` **you
-create** with `kubectl create secret` (the manifest contains none). The image line
-holds a version placeholder (`X.Y.Z`): pin the exact version you built, never
+A `Deployment` with `shareProcessNamespace: true`, the `app` container, the
+`clrvoyant` sidecar and a `/tmp` volume mounted in both, plus a ClusterIP `Service`. The token comes from a `Secret` **you
+create** with `kubectl create secret` (the manifest contains none). The image lines
+hold a version placeholder (`X.Y.Z`): pin the exact versions you built, never
 `:latest`. The sidecar's `securityContext` adds only `SYS_PTRACE`, and sets
 `allowPrivilegeEscalation: false` and the `RuntimeDefault` seccomp profile; it also
 sets resource requests and a memory limit (starting points, not measurements). A
 stricter non-root, drop-all-capabilities, read-only-filesystem profile is present only
-as a commented block that has **not been tested** against a real attach.
+as a commented block: with it attach and breakpoints work, and the Task tools fail.
 
 ### C. Create the Secret and connect the agent
 ```sh
@@ -94,22 +102,27 @@ address.
 ### D. The debug session (what the agent does)
 1. `list_processes()` — sees processes in the shared PID namespace, with their command
    lines (which can contain secrets); finds the app's PID.
-2. `debug_attach(<pid>)` — **netcoredbg ptrace-attaches** the app and becomes the
-   controller (can stop it, set breakpoints, step).
-3. `set_breakpoint`, `continue`, `get_callstack`, `get_variables`, … — exactly as
-   local.
+2. `debug_attach(<pid>)` — netcoredbg connects to the app's runtime and becomes the
+   controller (can stop it, set breakpoints, step). It has a fixed 5 s to do so. If it runs
+   out (`0x80004005`), the app is left frozen: restart the pod before trying again.
+3. `set_function_breakpoint`, `continue`, `get_callstack`, `get_variables`, … — as local.
+   The app's sources are not in the sidecar, so `set_breakpoint` cannot match a line by its
+   `content` there.
 4. `list_tasks` / `get_async_graph` — **ClrMD reads the heap passively**
-   (`/proc/<pid>/mem`, read-only) *while netcoredbg holds the process*. That
-   coexistence is the spike's key result: netcoredbg uses ICorDebug, not an
-   exclusive ptrace lock, so the passive read does not contend.
+   (read-only) *while netcoredbg holds the process*.
+
+While the app is held at a stop it answers nothing: a liveness probe restarts it. If the
+sidecar dies during a stop, the app stays frozen until the pod is restarted.
 
 ## The two-engine coexistence on Linux (the technical heart)
 
 On Windows ClrMD takes a PSS snapshot (a frozen copy). That API is Windows-only,
-and Linux allows only one ptrace tracer per process — which netcoredbg already is.
-The fear was that ClrMD couldn't read while netcoredbg held the process. The Linux
-spike proved otherwise: the production path — `AttachToProcess(suspend:false)`, a
-read-only `/proc/<pid>/mem` read with **no second ptrace stop** — coexists cleanly
+and Linux allows only one ptrace tracer per process. The fear was that netcoredbg was
+that tracer, and ClrMD couldn't read while it held the process. The Linux spike showed the
+two coexist: the production path is `AttachToProcess(suspend:false)`, a read-only memory
+read (`process_vm_readv`) with **no ptrace stop**. Measured since: netcoredbg is not a
+ptrace tracer at all (`TracerPid` is 0 while it holds the process); it asks the runtime,
+through ICorDebug
 (see [ADR-0008](adr/0008-cross-os-heap-read.md) and `spike/linux/FINDINGS.md`).
 
 ## Security (read before deploying)
@@ -131,13 +144,15 @@ Full threat model: [docs/security.md](security.md).
 
 ## Local-only Docker (no Kubernetes)
 
-The same image runs as a plain container if you just want HTTP transport locally:
+The server's image (from `deploy/Dockerfile`) runs as a plain container if you just want HTTP
+transport locally:
 ```sh
 TOKEN="$(openssl rand -hex 32)"   # keep it: the client needs it
 docker run --rm -e CLRVOYANT_AUTH_TOKEN="$TOKEN" \
-  -p 127.0.0.1:3001:3001 --cap-add=SYS_PTRACE clrvoyant:latest
+  -p 127.0.0.1:3001:3001 --cap-add=SYS_PTRACE your-registry/clrvoyant:X.Y.Z
 ```
 The image listens on all interfaces inside the container; publish the port on
 loopback only (`127.0.0.1:` above) unless you mean to expose it. Debugging a process
-in *another* container still requires sharing a PID namespace
-(`--pid=container:<id>`) and `SYS_PTRACE`, mirroring the POD model.
+in *another* container needs what the pod needs: the sidecar image built from the app's
+image, a shared PID namespace (`--pid=container:<id>`), the same volume on `/tmp` in both,
+and `SYS_PTRACE`. [`scripts/smoke-sidecar.ps1`](../scripts/smoke-sidecar.ps1) does exactly this.

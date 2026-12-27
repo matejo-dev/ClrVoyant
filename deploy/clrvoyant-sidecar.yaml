@@ -1,13 +1,16 @@
 # Example: run ClrVoyant as a debug sidecar next to an app you want to debug.
 #
 # Model: shareProcessNamespace lets the sidecar SEE the app's processes (same PID
-# namespace); CAP_SYS_PTRACE lets netcoredbg attach and ClrMD read the heap. The
-# agent reaches the sidecar's HTTP MCP endpoint (port 3001) — keep it cluster-
-# internal and use `kubectl port-forward`, never a public Service/Ingress.
+# namespace); the shared /tmp holds the pipes through which netcoredbg talks to the
+# app's runtime; CAP_SYS_PTRACE lets ClrMD read the app's memory. The agent reaches
+# the sidecar's HTTP MCP endpoint (port 3001) — keep it cluster-internal and use
+# `kubectl port-forward`, never a public Service/Ingress.
 #
 # Requirements for useful debugging:
-#   - the APP image must ship its .pdb files (source lines + locals).
-#   - the app and sidecar must be the same architecture (x64 or arm64) and .NET 8+.
+#   - the sidecar image is built FROM this app's image (deploy/sidecar.Dockerfile), so
+#     it has the app's files and .NET runtime at the same paths. Rebuild it with the app.
+#   - the APP image must ship its .pdb files (source lines + locals), be glibc based
+#     (not Alpine), and run .NET 8+ on x64 or arm64.
 #
 # BEFORE `kubectl apply`: create the auth Secret (this file deliberately does not
 # contain one, so applying it can never deploy a known token):
@@ -39,18 +42,23 @@ spec:
       containers:
         # ---- the application being debugged ----
         - name: app
-          image: your-registry/your-dotnet-app:debug   # MUST include .pdb files
-          # Optional: hold startup until you attach (suspend-at-startup) by setting
-          #   DOTNET_DefaultDiagnosticPortSuspend=1
-          # then resume via the diagnostic port once the debugger is attached.
+          image: your-registry/your-dotnet-app:X.Y.Z   # MUST include .pdb files
+          # NOTE: while the debugger holds the app at a stop, it answers nothing. A liveness
+          # probe then restarts it in the middle of the session: leave it out, or give it a
+          # failureThreshold longer than a session. A readiness probe is harmless here (the
+          # pod only stops receiving traffic).
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
 
         # ---- the ClrVoyant sidecar ----
         - name: clrvoyant
-          # Replace X.Y.Z with the exact version you built and pushed (see
-          # deploy/README.md). Never use :latest here: a mutable tag means the pod
-          # you debug with can silently change on the next pull, and this image can
-          # attach to and evaluate code in another container.
-          image: your-registry/clrvoyant:X.Y.Z          # built from deploy/Dockerfile
+          # The app image above plus ClrVoyant, built from deploy/sidecar.Dockerfile (see
+          # deploy/README.md) under the SAME tag as the app image. Never use :latest here:
+          # a mutable tag means the pod you debug with can silently change on the next
+          # pull, and this image can attach to and evaluate code in another container.
+          image: your-registry/your-dotnet-app-clrvoyant:X.Y.Z
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }     # the same volume as the app's
           ports:
             - name: mcp
               containerPort: 3001
@@ -62,7 +70,8 @@ spec:
             # Heap inspection (list_tasks, get_variables, ...) reads the target's
             # memory through ClrMD and is memory-hungry: size the limit to the app's
             # heap, not to an idle sidecar. The values below are starting points,
-            # not measurements; an OOM-killed sidecar ends the debug session.
+            # not measurements. A sidecar that dies (OOM-killed, for example) while the app
+            # is held at a stop leaves the app frozen: restart the pod.
             requests: { cpu: 100m, memory: 256Mi }
             limits: { memory: 1Gi }
           securityContext:
@@ -70,16 +79,15 @@ spec:
             seccompProfile:
               type: RuntimeDefault
             capabilities:
-              add: ["SYS_PTRACE"]    # required: netcoredbg attach + ClrMD read
-          # ---- Hardening, UNTESTED --------------------------------------------
-          # The block below has NOT been validated against a real attach. Replace
-          # the securityContext above with it only in a test cluster first.
-          #   - runAsNonRoot: for a non-root user the added capability is not in
-          #     the effective set, so ptrace of a process owned by ANOTHER uid is
-          #     expected to fail. runAsUser/runAsGroup must therefore equal the uid
-          #     the app runs as (adjust 1000 below).
-          #   - readOnlyRootFilesystem needs a writable /tmp (emptyDir) and may
-          #     need more writable paths; verify with a real debug session.
+              add: ["SYS_PTRACE"]    # required: reading the memory of the app's process
+          # ---- Hardening: a non-root sidecar ----------------------------------
+          # The sidecar image runs as root. This block runs it as the app's user instead
+          # (runAsUser/runAsGroup must equal the uid the app runs as: adjust 1000).
+          # Tried on k3s 1.34, x64, with kernel.yama.ptrace_scope=1: attach, breakpoints,
+          # locals and evaluate work; the Task tools (list_tasks, get_async_graph, ...) FAIL
+          # with UnauthorizedAccessException, because a non-root process does not get the
+          # added capability in its effective set and the kernel then refuses the memory read.
+          # With another uid than the app's, attaching is expected to fail too (not tried).
           #
           # securityContext:
           #   runAsNonRoot: true
@@ -92,12 +100,12 @@ spec:
           #   capabilities:
           #     drop: ["ALL"]
           #     add: ["SYS_PTRACE"]
-          # volumeMounts:
-          #   - { name: tmp, mountPath: /tmp }
-          # (and under the pod spec:  volumes: [ { name: tmp, emptyDir: {} } ])
           readinessProbe:
             tcpSocket: { port: 3001 }
             initialDelaySeconds: 3
+      volumes:
+        # The app's /tmp becomes this empty volume: files its image put there are hidden.
+        - { name: tmp, emptyDir: {} }
 ---
 # Cluster-internal only. Access with:
 #   kubectl port-forward deploy/my-app-with-debugger 3001:3001

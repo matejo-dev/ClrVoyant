@@ -4,11 +4,11 @@ namespace ClrVoyant.Core;
 public enum StepKind { Over, Into, Out }
 
 /// <summary>A breakpoint to install in a source file.</summary>
+// NOTE: DAP also defines hitCondition and logMessage. netcoredbg (3.1.3 and 3.2.0) reads neither: it
+// ignores them without an error and stops on every hit, so they are not offered here.
 public sealed record BreakpointRequest(
     int Line,
-    string? Condition = null,
-    string? HitCondition = null,
-    string? LogMessage = null);
+    string? Condition = null);
 
 /// <summary>An installed breakpoint as reported by the engine.</summary>
 public sealed record Breakpoint(
@@ -22,8 +22,7 @@ public sealed record Breakpoint(
 /// netcoredbg as <c>Method</c>, <c>Type.Method</c>, or <c>Namespace.Type.Method</c>.</summary>
 public sealed record FunctionBreakpointRequest(
     string FunctionName,
-    string? Condition = null,
-    string? HitCondition = null);
+    string? Condition = null);
 
 /// <summary>An installed function breakpoint. Once bound, <paramref name="File"/> and
 /// <paramref name="Line"/> are the source location it resolved to (when symbols map

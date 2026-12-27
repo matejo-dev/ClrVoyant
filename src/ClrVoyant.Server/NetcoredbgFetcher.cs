@@ -8,10 +8,9 @@ namespace ClrVoyant.Server;
 
 /// <summary>
 /// Downloads the pinned netcoredbg for the current OS into a per-user cache, on
-/// first run. This is the fallback used when ClrVoyant is installed as a .NET global
-/// tool (a single cross-platform package can't bundle a per-OS native binary).
-/// Build/publish/container layouts ship netcoredbg next to the server, so this path
-/// is not taken there. Version + SHA-256 are baked into the assembly at build time
+/// first run. This is a last resort: the .NET global tool, the container image and the
+/// build output all ship netcoredbg next to the server, so this path is taken only where
+/// no bundled copy matches the platform. Version + SHA-256 are baked into the assembly at build time
 /// (see the AssemblyMetadata in the csproj) — the same pinned, verified coordinates
 /// as the build-time fetch.
 ///

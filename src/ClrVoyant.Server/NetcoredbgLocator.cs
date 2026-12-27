@@ -8,9 +8,10 @@ namespace ClrVoyant.Server;
 ///      or resolution fails; it never falls through to the other sources);
 ///   2. a bundled copy next to the server, per-RID — tools/netcoredbg/&lt;rid&gt;/ —
 ///      which is how the .NET global tool package ships (it bundles every supported
-///      RID so the install works offline, with no runtime download);
-///   3. a bundled copy in the flat tools/netcoredbg/ layout — dev build output, the
-///      container image, and the spike all bundle a single RID flat;
+///      RID so the install works offline, with no runtime download), and the container
+///      image (both Linux RIDs);
+///   3. a bundled copy in the flat tools/netcoredbg/ layout — dev build output and the
+///      spike bundle a single RID flat;
 ///   4. a per-user cache, fetching the pinned netcoredbg on first run if absent
 ///      (a last-resort fallback for hosts where no copy was bundled).
 /// </summary>
@@ -47,7 +48,7 @@ internal static class NetcoredbgLocator
                 return ridPath;
         }
 
-        // Flat layout: a single-RID bundle (dev build output, container, spike).
+        // Flat layout: a single-RID bundle (dev build output, spike).
         var flat = Path.Combine(root, exe);
         if (File.Exists(flat))
             return flat;

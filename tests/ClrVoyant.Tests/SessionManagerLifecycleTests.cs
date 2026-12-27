@@ -201,6 +201,10 @@ public class SessionManagerLifecycleTests
         var ex = Assert.Throws<InvalidOperationException>(() => rig.Mgr.Resolve(null));
         Assert.Contains("s1, s2", ex.Message);
         Assert.Equal("s2", rig.Mgr.Resolve("s2").Id); // explicit ids keep working
+
+        // Ending one of the two by id leaves a single session: that one is meant from now on.
+        await rig.Mgr.StopAsync("s1");
+        Assert.Equal("s2", rig.Mgr.Resolve(null).Id);
     }
 
     // ---- wait_for_any_stop ----

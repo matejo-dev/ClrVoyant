@@ -19,6 +19,8 @@ public static class DebugInstructions
            env sets environment variables for the debuggee (ASPNETCORE_ENVIRONMENT, ...).
            (Or debug_attach(pid) for an already-running process; use list_processes
            to find its pid, e.g. the app process in a shared-PID-namespace POD.)
+           Breakpoints are set while the program already runs: to stop in code that runs at
+           startup, launch with stopAtEntry=true, set them, then continue.
         2. set_breakpoint(file, content=<source text of the line>) — prefer 'content'
            over a raw line number; it survives miscounts and line drift. Use a 'line'
            hint only to disambiguate when the same text appears more than once.
@@ -39,7 +41,7 @@ public static class DebugInstructions
            this, parameters and locals (a method with no frame to inspect), or a plain
            Task's fields. These are read from memory: fields only, no getter runs, and
            each object carries its address, so two equal addresses are one object.
-        6. restart_debugging() to rerun with the same breakpoints (and env); clear_all_breakpoints
+        6. restart_debugging() to rerun with the same breakpoints, exception filters and env; clear_all_breakpoints
            to reset. debug_stop when done: it kills a process you launched (and children auto-attached from it), but only
            detaches from one you attached to (the process keeps running).
         7. The debuggee's stdout/stderr and exit code: get_output() returns the captured
@@ -49,7 +51,8 @@ public static class DebugInstructions
            signal (SIGSEGV, SIGKILL, ...) as 1.
 
         MULTI-SESSION: every session-scoped tool takes an optional sessionId; omit it to
-        target the active (most-recently-stopped) session. When several processes run
+        target the active session: the one most recently launched, attached (also by
+        auto-attach), restarted or stopped on its own. With more than one, pass it. When several processes run
         asynchronously, use wait_for_any_stop() to learn which one broke, then pass its
         sessionId. set_auto_attach(true) auto-attaches .NET child processes.
 

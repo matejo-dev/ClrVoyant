@@ -85,7 +85,7 @@ inspection tests.
 - **Control and lifecycle:** function breakpoint binding with no source line, a rejected
   attach surfacing netcoredbg's real error, `env` reaching the debuggee and surviving a
   restart, exit code and captured output, `debug_stop` killing a launched process but
-  only detaching an attached one (and `terminate` overriding it), several concurrent
+  only detaching an attached one (unless `terminate: true`), several concurrent
   sessions, child auto-attach with `ParentApp` ending with the launched tree, the server
   being killed leaving no orphan processes (`ServerKilledTests`), eviction of heap
   snapshots when a process ends. `debug_test` is covered by the unit tests of
@@ -138,6 +138,10 @@ and `windows-latest`:
   the oldest supported bases: the runtime image named in `deploy/Dockerfile` and Ubuntu
   22.04.
 
+A separate job, `sidecar image`, builds `deploy/Dockerfile` on `ubuntu-latest` and checks that
+the bundled engine starts inside it, that the server answers over HTTP only with the token, and,
+with `scripts/smoke-sidecar.ps1`, that it debugs an app in another container.
+
 [`codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL for C#, and Dependabot
 updates the workflow actions, NuGet packages and the Docker base images
 ([`dependabot.yml`](../.github/dependabot.yml)). The release workflow runs the suite once
@@ -152,10 +156,17 @@ excluded, as are `Program.cs` (the entry shim) and code carrying
 `GeneratedCodeAttribute`, `ExcludeFromCodeCoverageAttribute` or
 `CompilerGeneratedAttribute`; auto-properties are skipped. Nothing else is excluded.
 
-A dated measurement, not a guarantee: on **2026-11-25**, on Windows, the suite had
-437 tests and 95.2 % line / 85.2 % branch coverage. The two coverage figures were read
-from the Cobertura reports of that day's local runs; the test count is as recorded by
-the maintainer's run. Coverage is a by-product: tests are written for behaviour (the
+A dated measurement, not a guarantee: the CI run of `main` on **2026-12-17**
+([50016076986](https://github.com/matejo-dev/ClrVoyant/actions/runs/50016076986)) had 611
+tests, and this coverage:
+
+| Leg | Line | Branch |
+|---|---|---|
+| Windows x64 | 93.5 % | 80.7 % |
+| Linux x64 | 94.3 % | 81.5 % |
+| Linux arm64 | 94.3 % | 81.6 % |
+
+Coverage is a by-product: tests are written for behaviour (the
 wait model, the breakpoint store, Task decoding, real-engine flows), and the number is
 reported, not targeted.
 
@@ -163,7 +174,8 @@ reported, not targeted.
 
 PowerShell scripts that drive the **built server** over its real transport.
 `scripts/mcp-driver.ps1` is a reusable MCP-stdio harness (`Handshake`, `Call`,
-`Stop-Driver`); `scripts/smoke-common.ps1` resolves the server. Each smoke takes
+`Stop-Driver`); `scripts/smoke-common.ps1` resolves the server. Each smoke
+of the built server takes
 `-ServerPath` (the apphost or `ClrVoyant.Server.dll`), and the HTTP smoke a `-Port`;
 otherwise they use the build output of the given `-Configuration`/`-Framework`.
 
@@ -172,8 +184,10 @@ otherwise they use the build output of the given `-Configuration`/`-Framework`.
 | `smoke-new-tools.ps1` | `get_debug_instructions`, a content breakpoint, `restart_debugging`, `clear_all_breakpoints` against SampleApp. |
 | `smoke-debug-test.ps1` | `debug_test` runs a suspended test and attaches; a breakpoint hits in the test host. |
 | `smoke-http.ps1` | HTTP transport: fail-closed without a token, `401` without or with a wrong bearer, `initialize` accepted with the right one. |
+| `smoke-sidecar.ps1` | The pod recipe between two containers (needs Docker): the sidecar image built from the app's image attaches, stops at a breakpoint, lists Tasks and detaches, for a .NET 8 and a .NET 10 app. |
 
-The smokes are manual aids, not part of CI.
+`smoke-sidecar.ps1` runs in CI, in the `sidecar image` job. The others are manual aids, not part
+of CI.
 
 ## Spikes
 

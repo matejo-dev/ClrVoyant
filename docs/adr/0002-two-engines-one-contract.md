@@ -51,3 +51,10 @@ The two identity spaces now meet in one place. A `variablesReference` can be bac
 engine: Tasks returned by the async tools carry one that ClrMD reads (a suspended async method's
 state, then the objects below it), and `get_variables` takes it like a debugger reference. The
 agent still does not choose an engine. See [ADR-0014](0014-heap-backed-variables.md).
+
+## Update (2026-12-23)
+
+The Consequences say handles are "tagged with `(sessionId, stopId)`". No handle carries such a
+tag. Since 0.4.0 the session issues its own numbers from a table that each stop replaces, and
+heap addresses are checked against a `stopId` when the caller names one
+([ADR-0005](0005-multi-session-from-the-start.md), update of 2026-12-14).

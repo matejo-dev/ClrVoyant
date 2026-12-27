@@ -81,7 +81,8 @@ whichever happens first: end of the adapter's output, a read/framing failure, a 
 write, or disposal. Closing fails every pending request and makes later ones fail
 immediately with the same error, which names the cause and, for a spawned adapter, its
 exit code and the tail of its stderr. Every request has a timeout (default 30 s;
-launch/attach are bounded by the engine's own 15 s ready timeout, `disconnect` by 5 s)
+launch/attach wait up to 15 s for the adapter to be ready and, after `configurationDone`, up to
+15 s for its answer, `disconnect` 5 s)
 and is cancellable. An engine whose client closed reports `Faulted` unless the debuggee
 had already ended, and raises its `Faulted` event so a waiting resume ends at once.
 
@@ -90,12 +91,14 @@ had already ended, and raises its `Faulted` event so a waiting resume ends at on
 `sessionId`. Events no resume was waiting for are fanned into one channel; each carries
 the session's stop sequence so `wait_for_any_stop` can drop events that are no longer
 true. Starting a session is transactional: a failed launch/attach unregisters the
-session, restores the previously active one and ends its engine.
+session, restores the previously active one and ends its engine. A launch that netcoredbg
+abandons at its own fixed 5 s startup limit is made once more, and the result says so.
 
 Each session knows whether this server **owns** its debuggee: launched by
 `debug_launch`, started as the `dotnet test` host of `debug_test`, or auto-attached from
-a session that is owned. `debug_stop` kills owned debuggees and detaches from the rest
-(`terminate` overrides). A session may also own a resource (the `dotnet test` driver)
+a session that is owned. `debug_stop` kills owned debuggees and detaches from the rest.
+`terminate: true` also kills one that was attached to; `terminate: false` does not keep a
+launched program running (it is ended, and the answer says so). A session may also own a resource (the `dotnet test` driver)
 that is disposed with it.
 
 ### Two identity spaces
@@ -109,7 +112,9 @@ when that process is gone (`DebuggeeEnded`).
 The DAP handles a caller sees are the session's own numbers, mapped to netcoredbg's in
 a table that each stop replaces: netcoredbg reuses its `variablesReference` numbers from
 one stop to the next, so passing them through would let an old reference read the new
-stop's variables. A number the current stop did not hand out is refused. Heap addresses
+stop's variables. A number the current stop did not hand out is refused. A reference handed
+out by the async tools is in the same table but backed by the heap read
+([ADR-0014](adr/0014-heap-backed-variables.md)). Heap addresses
 are not numbers the server issues; every Task and node carries the `StopId` it was read
 at, and `get_task` / `get_async_callstack` refuse a named stop that is not the current
 one ([ADR-0005](adr/0005-multi-session-from-the-start.md), update of 2026-12-14).
@@ -137,7 +142,7 @@ of that first `debug_launch`/`debug_attach`/`debug_test`; only a success is reme
 ### Cross-OS heap read ([ADR-0008](adr/0008-cross-os-heap-read.md))
 `TaskInspector.OpenDataTarget`: Windows uses a PSS snapshot
 (`CreateSnapshotAndAttach`); Linux a passive read (`AttachToProcess(suspend:false)`,
-read-only `/proc/<pid>/mem`, no second ptrace stop). Shown to coexist with netcoredbg
+read-only, through `process_vm_readv`; no second ptrace stop). Shown to coexist with netcoredbg
 holding the process.
 
 ### Transports ([ADR-0009](adr/0009-http-transport-mandatory-auth.md))
@@ -147,7 +152,9 @@ holding the process.
 - **http**: ASP.NET Core `WebApplication` + `MapMcp()`, **stateless** MCP sessions, a
   bearer-token middleware in front of everything, fail-closed without a token, binding
   `127.0.0.1:3001` unless `CLRVOYANT_HTTP_URL` says otherwise (a warning is logged for
-  any non-loopback address). For the POD topology see
+  any non-loopback address). ASP.NET Core's own endpoint configuration
+  (`Kestrel__Endpoints__...` variables, `appsettings.json`) takes precedence over that URL:
+  leave it unset if you rely on the loopback default. For the POD topology see
   [remote-debugging-pod.md](remote-debugging-pod.md).
 
 ## Notable gotchas (encoded in the code)

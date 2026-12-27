@@ -16,7 +16,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).GetThreadsAsync(cancellationToken);
 
     [McpServerTool(Name = "get_callstack", Title = "Get a thread's call stack", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the call stack of a thread in a stopped target (async-aware). Use the returned frameId for get_scopes/evaluate, at this stop only: after a continue or step, call get_callstack again.")]
+    [Description("Get the call stack of a thread in a stopped target: its physical frames; for the logical chain of an async method use get_async_callstack. Pass a frame's id as frameId to get_scopes/evaluate, at this stop only: after a continue or step, call get_callstack again.")]
     public static Task<IReadOnlyList<StackFrame>> GetCallstack(
         SessionManager sessions,
         [Description("Thread id; omit for the last stopped thread.")] int? threadId = null,
@@ -27,7 +27,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).GetStackTraceAsync(threadId, startFrame, levels, cancellationToken);
 
     [McpServerTool(Name = "get_scopes", Title = "Get a frame's variable scopes", ReadOnly = true, OpenWorld = false)]
-    [Description("Get the variable scopes (Locals, Arguments, ...) for a stack frame. Each returns a variablesReference for get_variables.")]
+    [Description("Get the variable scopes of a stack frame (netcoredbg returns one, Locals, which includes the arguments). Each returns a variablesReference for get_variables.")]
     public static Task<IReadOnlyList<Scope>> GetScopes(
         SessionManager sessions,
         [Description("frameId from get_callstack.")] int frameId,
@@ -58,7 +58,7 @@ public static class InspectionTools
         => sessions.Resolve(sessionId).EvaluateAsync(expression, frameId, context, cancellationToken);
 
     [McpServerTool(Name = "get_exception_info", Title = "Get the current exception", ReadOnly = false, Destructive = false, Idempotent = false, OpenWorld = false)]
-    [Description("When stopped on an exception, get its type, message and details. Returns null if not stopped on an exception. The debugger reads the details through the exception's StackTrace and InnerException getters, which run in the target (an exception type can override StackTrace).")]
+    [Description("When stopped on an exception, get its type, message and details. The result is empty if not stopped on an exception. The debugger reads the details through the exception's StackTrace and InnerException getters, which run in the target (an exception type can override StackTrace).")]
     public static Task<ExceptionInfo?> GetExceptionInfo(
         SessionManager sessions,
         [Description("Thread id; omit for the last stopped thread.")] int? threadId = null,
