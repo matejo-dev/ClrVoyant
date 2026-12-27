@@ -298,6 +298,12 @@ gets them from ClrMD. The price is focus: .NET only, headless.
   ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)).
 - **On Linux, exit code 1 may be a crash.** netcoredbg reports a process killed by a signal
   as exit code 1; read `get_output`, and do not take a 1 as the program's own exit code.
+- **Linux: a program can outlive a server killed right after launching it.** A program started
+  by `debug_launch` ends when the server is killed, because netcoredbg ends it. If that happens
+  while the program is still starting (about its first 0.1 s), netcoredbg sometimes crashes or
+  exits without doing so, in our tests about 1 time in 170, and the program keeps running:
+  end it by hand. A server that closes normally ends the program itself
+  ([#82](https://github.com/matejo-dev/ClrVoyant/issues/82)).
 - **The bundled netcoredbg differs by OS:** 3.2.0-1092 on Windows, 3.1.3-1062 on Linux (the
   3.2.0 Linux builds need glibc 2.38, so they do not start on Debian 12 or Ubuntu 22.04,
   where 3.1.3 does). 3.1.3 fails a whole `get_callstack` when a frame on the stack is
