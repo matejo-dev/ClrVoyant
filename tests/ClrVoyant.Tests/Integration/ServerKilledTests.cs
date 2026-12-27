@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using ClrVoyant.Server;
 using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 
 namespace ClrVoyant.Tests.Integration;
 
@@ -11,6 +12,7 @@ namespace ClrVoyant.Tests.Integration;
 /// launched with it. That is the behaviour of a third-party binary, so it is pinned here, against the
 /// real server and the real engine, instead of being assumed: a netcoredbg update that stopped doing
 /// it would leave orphaned debuggees (still holding ports and files) behind every killed client.
+/// It does not hold while the program is still starting: see <see cref="WaitUntilStartedAsync"/>.
 /// A process the server merely attached to is not the server's to kill, and must survive.
 /// </summary>
 [Trait("Category", "Integration")]
@@ -49,11 +51,29 @@ public class ServerKilledTests
         using var debuggee = Process.GetProcessById(
             ProcessLister.Enumerate().Single(p => p.ParentPid == engineEntry.Pid).Pid);
 
+        await WaitUntilStartedAsync(client, cts.Token);
         server.Kill(); // hard: no shutdown handlers run
         Assert.True(server.WaitForExit(BoundMs));
 
         Assert.True(Ends(engine, out string engineSeen), $"netcoredbg outlived the server ({engineSeen})");
         Assert.True(Ends(debuggee, out string debuggeeSeen), $"the launched debuggee outlived the server ({debuggeeSeen})");
+    }
+
+    /// <summary>Wait until SampleApp has reached its main loop.
+    /// NOTE: this keeps out a known gap (#82) that only netcoredbg can close. When its input closes
+    /// within about 0.1 s of a launch, while the program is still loading its assemblies, netcoredbg
+    /// sometimes crashes (SIGSEGV) or exits with code 0 without ending the program. Measured on
+    /// linux-x64 without this server: 5 of 850 with 3.1.3-1062 and 2 of 330 with 3.2.0-1092; 0 of 150
+    /// between 1 and 3 s after the launch. The server cannot make up for it: it is the process that
+    /// was killed.</summary>
+    static async Task WaitUntilStartedAsync(McpClient client, CancellationToken ct)
+    {
+        while (true)
+        {
+            var output = await client.CallToolAsync("get_output", cancellationToken: ct);
+            if (output.Content.OfType<TextContentBlock>().Any(t => t.Text.Contains("tick 1 ", StringComparison.Ordinal))) return;
+            await Task.Delay(50, ct);
+        }
     }
 
     /// <summary>Whether <paramref name="p"/>, which is not this test's child, ends within the bound.
