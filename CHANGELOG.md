@@ -10,6 +10,14 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Attaching to a process that is still starting no longer risks freezing it.** On Linux about 1
+  attach in 400 made within 150 ms of the process's start left it stopped for good, and nothing
+  released it. An attach (`debug_attach`, `debug_test`, auto-attach) now waits until the process is
+  1.5 s old; older processes are attached at once, as before.
+  ([#86](https://github.com/matejo-dev/ClrVoyant/issues/86))
+
 ## [0.6.1] - 2026-12-27
 
 ### Changed

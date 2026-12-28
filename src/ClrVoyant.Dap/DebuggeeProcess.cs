@@ -59,6 +59,18 @@ sealed class DebuggeeProcess : IDisposable
         }
     }
 
+    /// <summary>How long ago the process started, or null when the system does not say (no such
+    /// process, no access to it).</summary>
+    public static TimeSpan? AgeOf(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            return DateTime.Now - p.StartTime;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception) { return null; }
+    }
+
     /// <summary>Whether the process has ended. On Linux a process that has exited but that its
     /// parent (netcoredbg) has not reaped stays in /proc as a zombie: that counts as ended. When
     /// the system cannot tell (access denied), it never claims an end.</summary>
