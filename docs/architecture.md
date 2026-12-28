@@ -95,7 +95,8 @@ session, restores the previously active one and ends its engine. A launch that n
 abandons at its own fixed 5 s startup limit is made once more, and the result says so. An
 attach that runs out of the same limit is not abandoned by netcoredbg, only answered too early:
 the engine waits up to 30 s for it to complete, and never disconnects in between, which would
-leave the target frozen.
+leave the target frozen. A process less than 1.5 s old is attached only once it reaches that
+age: an attach that meets a runtime still starting can freeze the target for good.
 
 Each session knows whether this server **owns** its debuggee: launched by
 `debug_launch`, started as the `dotnet test` host of `debug_test`, or auto-attached from

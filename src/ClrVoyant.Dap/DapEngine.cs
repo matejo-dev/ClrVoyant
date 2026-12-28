@@ -247,6 +247,7 @@ public sealed class DapEngine : IDebugEngine
         _pid = pid;
         _client.Start();
         await _client.RequestAsync("initialize", InitArgs(), ct);
+        await WaitOutStartupAsync(pid, ct);
         var attach = Observed(_client.RequestAsync("attach", new { request = "attach", type = "coreclr", processId = pid },
             ct, Timeout.InfiniteTimeSpan)); // bounded by ReadyTimeout, as for launch
         await WaitReadyOrThrowAsync(attach, ct);
@@ -277,6 +278,21 @@ public sealed class DapEngine : IDebugEngine
     // already held by the debugger, but netcoredbg does not count itself attached yet, so it skips the
     // detach that would release it (3.1.3 and 3.2.0, ManagedDebuggerHelpers::DetachFromProcess).
     volatile bool _attachPending;
+
+    // How old a process must be before it is attached to (#86). An attach that meets the target's runtime
+    // while it is still starting can leave the target frozen for good, with netcoredbg stuck too, so
+    // nothing done afterwards releases it. Measured on Linux x64 with .NET 10 (3.1.3): 9 of 3636
+    // attaches within 150 ms of the start froze it, none of 1694 at about 1.5 s.
+    // NOTE: age stands in for "the runtime has started", which nothing outside the process says. On a
+    // machine slow enough to need longer than this to start a runtime, the freeze is still possible.
+    internal TimeSpan StartupAge { get; init; } = TimeSpan.FromSeconds(1.5);
+
+    async Task WaitOutStartupAsync(int pid, CancellationToken ct)
+    {
+        if (DebuggeeProcess.AgeOf(pid) is not { } age || age >= StartupAge) return;
+        // A clock set back can make the age negative: never wait longer than the whole margin.
+        await Task.Delay(age > TimeSpan.Zero ? StartupAge - age : StartupAge, ct);
+    }
 
     // How much longer than its own 5 s netcoredbg gets to complete an attach. In the starved runs of
     // #81 the whole call took 9 to 17 s; 30 s leaves room and stays below a client's usual 60 s.

@@ -557,6 +557,48 @@ public class DapEngineTests : IDisposable
         Assert.Equal(["initialize", "attach", "configurationDone", "disconnect"], Commands());
     }
 
+    // ---- an attach must not meet a runtime that is still starting (GitHub issue #86) ----
+
+    [Fact]
+    public async Task A_process_that_has_just_started_is_attached_only_once_it_is_old_enough()
+    {
+        using var adapter = new FakeAdapter();
+        var margin = DebuggeeProcess.AgeOf(Environment.ProcessId)!.Value + TimeSpan.FromMilliseconds(700);
+        await using var engine = new DapEngine(adapter.Client) { StartupAge = margin };
+        TimeSpan? ageAtAttach = null;
+        adapter.Script((req, a) =>
+        {
+            if (req.GetProperty("command").GetString() == "attach")
+            {
+                ageAtAttach = DebuggeeProcess.AgeOf(Environment.ProcessId);
+                a.Event("initialized");
+            }
+            a.Respond(req);
+        });
+
+        await engine.AttachAsync(Environment.ProcessId).WaitAsync(Bound);
+
+        // Timers and the process's start time are only accurate to some milliseconds.
+        Assert.True(ageAtAttach > margin - TimeSpan.FromMilliseconds(100), $"attached at age {ageAtAttach}, margin {margin}");
+    }
+
+    [Fact]
+    public async Task An_attach_cancelled_while_it_waits_for_the_startup_never_touches_the_target()
+    {
+        using var adapter = new FakeAdapter();
+        await using var engine = new DapEngine(adapter.Client) { StartupAge = TimeSpan.FromDays(1) };
+        adapter.Script((req, a) => a.Respond(req));
+        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => engine.AttachAsync(Environment.ProcessId, cts.Token).WaitAsync(Bound));
+        await engine.TerminateAsync(terminateDebuggee: false).WaitAsync(Bound);
+
+        Assert.Equal(["initialize", "disconnect"], adapter.Received.Select(r => r.GetProperty("command").GetString()));
+    }
+
+    [Fact]
+    public void The_age_of_a_process_that_does_not_exist_is_unknown() => Assert.Null(DebuggeeProcess.AgeOf(int.MaxValue));
+
     // ---- pause needs a live thread; the engine checks it against the debugger's list (GitHub issue #21) ----
 
     // The adapter lists these threads, refuses pause with `pauseRefusal` (null: accepts it), and

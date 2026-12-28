@@ -281,8 +281,8 @@ gets them from ClrMD. The price is focus: .NET only, headless.
   With **no PDB**, breakpoints cannot be placed at all, by line or by method name;
   `pause` into the target and use the ClrMD `Task`/heap view, which needs no PDB. The
   compiler can still drop dead locals or inline code, and those will not reappear.
-- Child-process auto-attach (`set_auto_attach`) does not suspend children, so a child's
-  very first instants may run before attach. Suspend-at-startup is not implemented.
+- Child-process auto-attach (`set_auto_attach`) does not suspend children, so a child
+  runs for at least its first 1.5 s before attach. Suspend-at-startup is not implemented.
 - `evaluate` runs code in the target: treat it as dangerous.
 - `pause` is best-effort: netcoredbg cannot always break into a freely running process.
 - **linux-arm64: a launched program can crash at startup under the debugger.** Sometimes,
