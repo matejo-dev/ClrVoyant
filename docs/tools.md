@@ -148,7 +148,8 @@ By default `debug_stop` **kills** the debuggee only if this server started it:
 - a child process auto-attached from a session of one of the above (ownership is inherited, also by grandchildren).
 
 A process the session merely **attached** to with `debug_attach`, or an auto-attached
-child of such a session, is **detached** and keeps running. `terminate` overrides the
+child of such a session, is **detached** and keeps running (on Linux it can be left frozen if
+it is loading assemblies at that moment: see the README's known limitations). `terminate` overrides the
 default: `true` kills even an attached process; `false` detaches from an attached
 process and leaves it running.
 

@@ -296,6 +296,13 @@ gets them from ClrMD. The price is focus: .NET only, headless.
   removing the cause; tiered compilation off also means a slower startup and no tiered or
   PGO optimization in the debuggee
   ([#44](https://github.com/matejo-dev/ClrVoyant/issues/44)).
+- **Linux: `debug_stop` can leave an attached process frozen if it is loading assemblies.** The
+  process is reported as detached, but it stays stopped until it is restarted. In our tests this
+  took constant assembly loading (from 1 detach in 50 to 1 in 7) or, more rarely, threads being
+  started all the time; it never happened in 1694 detaches from an idle program. Detach once the
+  program has warmed up. netcoredbg 3.2.0 has the problem too
+  ([#88](https://github.com/matejo-dev/ClrVoyant/issues/88),
+  [netcoredbg#270](https://github.com/Samsung/netcoredbg/issues/270)).
 - **On Linux, exit code 1 may be a crash.** netcoredbg reports a process killed by a signal
   as exit code 1; read `get_output`, and do not take a 1 as the program's own exit code.
 - **Linux: a program can outlive a server killed right after launching it.** A program started

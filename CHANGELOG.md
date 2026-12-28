@@ -10,6 +10,8 @@ project version or the release workflow fails.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-28
+
 ### Fixed
 
 - **Attaching to a process that is still starting no longer risks freezing it.** On Linux about 1
@@ -17,6 +19,12 @@ project version or the release workflow fails.
   released it. An attach (`debug_attach`, `debug_test`, auto-attach) now waits until the process is
   1.5 s old; older processes are attached at once, as before.
   ([#86](https://github.com/matejo-dev/ClrVoyant/issues/86))
+
+### Documentation
+
+- The README lists a known limitation: on Linux, ending the session of an attached process while it
+  loads assemblies can leave that process frozen
+  ([#88](https://github.com/matejo-dev/ClrVoyant/issues/88)).
 
 ## [0.6.1] - 2026-12-27
 
@@ -459,7 +467,8 @@ project version or the release workflow fails.
 
 First release.
 
-[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.6.1...HEAD
+[Unreleased]: https://github.com/matejo-dev/ClrVoyant/compare/v0.6.2...HEAD
+[0.6.2]: https://github.com/matejo-dev/ClrVoyant/compare/v0.6.1...v0.6.2
 [0.6.1]: https://github.com/matejo-dev/ClrVoyant/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/matejo-dev/ClrVoyant/compare/v0.4.0...v0.5.0
